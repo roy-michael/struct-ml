@@ -461,6 +461,186 @@ def manual_dfs_features(
     con.close()
     return all_task_rows[["zone_id", "timestamp"]].merge(feats, on=["zone_id", "timestamp"], how="left")
 
+def manual_dfs_features2(
+    db: relbench.base.Database,
+    all_task_rows: pd.DataFrame,
+) -> pd.DataFrame:
+    """Simplified domain-specific multi-table join-aggregate features in DuckDB, strictly before t.timestamp.
+
+    Combines target-aligned zone history, EG wind & large-hail counts, reporting source mix,
+    hyperlocal place hits & coordinate centroid, same-quarter seasonality, and leave-one-out
+    neighbor state activity over dense 1Q / 4Q / 12Q / all / same-quarter windows.
+    """
+    con = duckdb.connect()
+    for tname, tbl in db.table_dict.items():
+        con.register(tname, tbl.df)
+
+    anchors = all_task_rows[["zone_id", "timestamp"]].drop_duplicates().sort_values(["zone_id", "timestamp"])
+    con.register("task_anchors", anchors)
+
+    sql = """
+    WITH grid AS (
+        SELECT
+            a.zone_id,
+            a.timestamp,
+            DATE_TRUNC('quarter', a.timestamp) AS q_ts,
+            EXTRACT(quarter FROM a.timestamp)::INT AS q_num,
+            z.state_id
+        FROM task_anchors a
+        JOIN zones z ON z.zone_id = a.zone_id
+    ),
+    ev_zq AS (
+        SELECT
+            ez.zone_id,
+            DATE_TRUNC('quarter', e.begin_date_time) AS q_ts,
+            COUNT(*) AS n_events,
+            SUM(CASE WHEN e.total_damage_usd > 0 THEN 1 ELSE 0 END) AS n_dmg_events,
+            MAX(CASE WHEN e.total_damage_usd > 0 THEN 1 ELSE 0 END) AS had_dmg_quarter,
+            SUM(LN(1.0 + COALESCE(e.total_damage_usd, 0.0))) AS sum_log_dmg,
+            SUM(CASE WHEN e.magnitude_type = 'EG' THEN 1 ELSE 0 END) AS n_eg_wind,
+            SUM(CASE WHEN e.event_type = 'Hail' AND COALESCE(e.magnitude, 0.0) >= 1.75 THEN 1 ELSE 0 END) AS n_large_hail,
+            SUM(CASE WHEN e.event_type IN (
+                'Thunderstorm Wind', 'Hail', 'Tornado',
+                'Flash Flood', 'Flood', 'High Wind', 'Winter Storm'
+            ) THEN 1 ELSE 0 END) AS n_severe_events,
+            SUM(CASE WHEN e.source IN ('Emergency Manager', 'Law Enforcement') THEN 1 ELSE 0 END) AS n_em_le_reports,
+            MAX(e.begin_date_time) AS last_event_ts,
+            MAX(CASE WHEN e.total_damage_usd > 0 THEN e.begin_date_time END) AS last_dmg_ts
+        FROM events e
+        JOIN episode_zones ez ON ez.episode_zone_id = e.episode_zone_id
+        GROUP BY 1, 2
+    ),
+    loc_zq AS (
+        SELECT
+            p.zone_id,
+            DATE_TRUNC('quarter', el.begin_date_time) AS q_ts,
+            COUNT(DISTINCT el.place_id) AS n_places_hit,
+            SUM(CASE WHEN el.latitude IS NOT NULL THEN el.latitude ELSE 0.0 END) AS sum_lat,
+            COUNT(el.latitude) AS cnt_lat,
+            SUM(CASE WHEN el.longitude IS NOT NULL THEN el.longitude ELSE 0.0 END) AS sum_lon,
+            COUNT(el.longitude) AS cnt_lon
+        FROM event_locations el
+        JOIN places p ON p.place_id = el.place_id
+        GROUP BY 1, 2
+    ),
+    all_q AS (
+        SELECT DISTINCT q_ts FROM (
+            SELECT q_ts FROM grid
+            UNION
+            SELECT q_ts FROM ev_zq
+        )
+    ),
+    zone_timeline AS (
+        SELECT
+            z.zone_id,
+            z.state_id,
+            q.q_ts,
+            EXTRACT(quarter FROM q.q_ts)::INT AS q_num,
+            COALESCE(ev.n_events, 0) AS n_events,
+            COALESCE(ev.n_dmg_events, 0) AS n_dmg_events,
+            COALESCE(ev.had_dmg_quarter, 0) AS had_dmg_quarter,
+            COALESCE(ev.sum_log_dmg, 0.0) AS sum_log_dmg,
+            COALESCE(ev.n_eg_wind, 0) AS n_eg_wind,
+            COALESCE(ev.n_large_hail, 0) AS n_large_hail,
+            COALESCE(ev.n_severe_events, 0) AS n_severe_events,
+            COALESCE(ev.n_em_le_reports, 0) AS n_em_le_reports,
+            ev.last_event_ts,
+            ev.last_dmg_ts,
+            COALESCE(lq.n_places_hit, 0) AS n_places_hit,
+            COALESCE(lq.sum_lat, 0.0) AS sum_lat,
+            COALESCE(lq.cnt_lat, 0) AS cnt_lat,
+            COALESCE(lq.sum_lon, 0.0) AS sum_lon,
+            COALESCE(lq.cnt_lon, 0) AS cnt_lon
+        FROM (SELECT DISTINCT zone_id, state_id FROM grid) z
+        CROSS JOIN all_q q
+        LEFT JOIN ev_zq ev ON ev.zone_id = z.zone_id AND ev.q_ts = q.q_ts
+        LEFT JOIN loc_zq lq ON lq.zone_id = z.zone_id AND lq.q_ts = q.q_ts
+    ),
+    zone_with_state AS (
+        SELECT
+            zt.*,
+            SUM(n_dmg_events) OVER w_st - n_dmg_events AS nbr_dmg_events,
+            SUM(had_dmg_quarter) OVER w_st - had_dmg_quarter AS nbr_dmg_zones,
+            SUM(n_events) OVER w_st - n_events AS nbr_events
+        FROM zone_timeline zt
+        WINDOW w_st AS (PARTITION BY state_id, q_ts)
+    ),
+    zone_win AS (
+        SELECT
+            zone_id,
+            q_ts,
+            -- Prior 1Q (last 90d)
+            COALESCE(SUM(n_events) OVER w1, 0) AS man2_z_events_1q,
+            COALESCE(SUM(n_dmg_events) OVER w1, 0) AS man2_z_dmg_events_1q,
+            COALESCE(SUM(had_dmg_quarter) OVER w1, 0) AS man2_z_had_dmg_1q,
+            COALESCE(SUM(sum_log_dmg) OVER w1, 0.0) AS man2_z_log_dmg_1q,
+            COALESCE(SUM(n_eg_wind) OVER w1, 0) AS man2_z_eg_wind_1q,
+            COALESCE(SUM(n_places_hit) OVER w1, 0) AS man2_z_places_hit_1q,
+            COALESCE(SUM(nbr_dmg_events) OVER w1, 0) AS man2_nbr_dmg_events_1q,
+            COALESCE(SUM(nbr_dmg_zones) OVER w1, 0) AS man2_nbr_dmg_zones_1q,
+            -- Prior 4Q (last 1 year)
+            COALESCE(SUM(n_events) OVER w4, 0) AS man2_z_events_4q,
+            COALESCE(SUM(n_dmg_events) OVER w4, 0) AS man2_z_dmg_events_4q,
+            COALESCE(AVG(had_dmg_quarter) OVER w4, 0.0) AS man2_z_dmg_q_rate_4q,
+            COALESCE(SUM(sum_log_dmg) OVER w4, 0.0) AS man2_z_log_dmg_4q,
+            COALESCE(SUM(n_eg_wind) OVER w4, 0) AS man2_z_eg_wind_4q,
+            COALESCE(SUM(n_large_hail) OVER w4, 0) AS man2_z_large_hail_4q,
+            COALESCE(SUM(n_severe_events) OVER w4, 0) AS man2_z_severe_4q,
+            COALESCE(SUM(n_em_le_reports) OVER w4, 0) AS man2_z_em_le_4q,
+            COALESCE(SUM(n_places_hit) OVER w4, 0) AS man2_z_places_hit_4q,
+            COALESCE(SUM(nbr_dmg_events) OVER w4, 0) AS man2_nbr_dmg_events_4q,
+            -- Prior 12Q (last 3 years)
+            COALESCE(AVG(had_dmg_quarter) OVER w12, 0.0) AS man2_z_dmg_q_rate_12q,
+            COALESCE(SUM(n_dmg_events) OVER w12, 0) AS man2_z_dmg_events_12q,
+            -- All-time prior
+            COALESCE(AVG(had_dmg_quarter) OVER wall, 0.0) AS man2_z_dmg_q_rate_all,
+            CASE WHEN COALESCE(SUM(n_events) OVER wall, 0) > 0
+                 THEN SUM(n_dmg_events) OVER wall * 1.0 / SUM(n_events) OVER wall
+                 ELSE 0.0 END AS man2_z_dmg_event_rate_all,
+            CASE WHEN COALESCE(SUM(n_events) OVER wall, 0) > 0
+                 THEN SUM(n_eg_wind) OVER wall * 1.0 / SUM(n_events) OVER wall
+                 ELSE 0.0 END AS man2_z_eg_wind_share_all,
+            CASE WHEN COALESCE(SUM(n_events) OVER wall, 0) > 0
+                 THEN SUM(n_em_le_reports) OVER wall * 1.0 / SUM(n_events) OVER wall
+                 ELSE 0.0 END AS man2_z_em_le_share_all,
+            CASE WHEN COALESCE(SUM(cnt_lat) OVER wall, 0) > 0
+                 THEN SUM(sum_lat) OVER wall / SUM(cnt_lat) OVER wall
+                 ELSE NULL END AS man2_z_avg_lat,
+            CASE WHEN COALESCE(SUM(cnt_lon) OVER wall, 0) > 0
+                 THEN SUM(sum_lon) OVER wall / SUM(cnt_lon) OVER wall
+                 ELSE NULL END AS man2_z_avg_lon,
+            -- Same-season (same calendar quarter in prior years)
+            COALESCE(AVG(had_dmg_quarter) OVER wseason, 0.0) AS man2_z_same_q_dmg_rate,
+            COALESCE(SUM(n_dmg_events) OVER wseason, 0) AS man2_z_same_q_dmg_events,
+            COALESCE(SUM(n_events) OVER wseason, 0) AS man2_z_same_q_events,
+            COALESCE(AVG(nbr_dmg_zones) OVER wseason, 0.0) AS man2_nbr_same_q_avg_dmg_zones,
+            CASE WHEN COALESCE(SUM(nbr_events) OVER wseason, 0) > 0
+                 THEN SUM(nbr_dmg_events) OVER wseason * 1.0 / SUM(nbr_events) OVER wseason
+                 ELSE 0.0 END AS man2_nbr_same_q_dmg_ratio,
+            -- Exact recency in days
+            DATE_DIFF('day', MAX(last_event_ts) OVER wall, q_ts) AS man2_z_days_since_event,
+            DATE_DIFF('day', MAX(last_dmg_ts) OVER wall, q_ts) AS man2_z_days_since_dmg
+        FROM zone_with_state
+        WINDOW
+            w1 AS (PARTITION BY zone_id ORDER BY q_ts ROWS BETWEEN 1 PRECEDING AND 1 PRECEDING),
+            w4 AS (PARTITION BY zone_id ORDER BY q_ts ROWS BETWEEN 4 PRECEDING AND 1 PRECEDING),
+            w12 AS (PARTITION BY zone_id ORDER BY q_ts ROWS BETWEEN 12 PRECEDING AND 1 PRECEDING),
+            wall AS (PARTITION BY zone_id ORDER BY q_ts ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING),
+            wseason AS (PARTITION BY zone_id, q_num ORDER BY q_ts ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING)
+    )
+    SELECT
+        g.zone_id,
+        g.timestamp,
+        EXTRACT(year FROM g.timestamp)::INT AS man2_year,
+        EXTRACT(quarter FROM g.timestamp)::INT AS man2_quarter,
+        zw.* EXCLUDE (zone_id, q_ts)
+    FROM grid g
+    LEFT JOIN zone_win zw ON zw.zone_id = g.zone_id AND zw.q_ts = g.q_ts
+    """
+    feats = con.sql(sql).df()
+    con.close()
+    return all_task_rows[["zone_id", "timestamp"]].merge(feats, on=["zone_id", "timestamp"], how="left")
+
 
 def prepare_xgb_matrix(df: pd.DataFrame, feature_cols: list[str], cat_cols: list[str]) -> pd.DataFrame:
     X = df[feature_cols].copy()
@@ -573,9 +753,9 @@ def main() -> None:
     )
 
     # -----------------------------------------------------------------
-    # BASELINE 3: Deep Feature Synthesis (Automatic + Manual Multi-Table)
+    # BASELINE 3: Deep Feature Synthesis (Automatic + Manual v1 & v2)
     # -----------------------------------------------------------------
-    print("\n--- BASELINE 3: Deep Feature Synthesis (Multi-Table Relational Features) ---")
+    print("\n--- BASELINE 3: Deep Feature Synthesis (Automatic vs. Manual v1 & v2) ---")
     all_rows = pd.concat(
         [
             train_df[["zone_id", "timestamp"]],
@@ -584,76 +764,79 @@ def main() -> None:
         ],
         ignore_index=True,
     )
+    n_tr, n_va = len(train_df), len(val_df)
+
+    def eval_xgb_feature_set(
+        label: str,
+        feat_df: pd.DataFrame,
+        cat_cols: list[str],
+        n_estimators: int = 400,
+    ) -> tuple[xgb.XGBClassifier, list[str]]:
+        fcols = [c for c in feat_df.columns if c not in ("zone_id", "timestamp")]
+        X_tr = prepare_xgb_matrix(feat_df.iloc[:n_tr], fcols, cat_cols)
+        X_va = prepare_xgb_matrix(feat_df.iloc[n_tr : n_tr + n_va], fcols, cat_cols)
+        X_te = prepare_xgb_matrix(feat_df.iloc[n_tr + n_va :], fcols, cat_cols)
+        clf = xgb.XGBClassifier(
+            n_estimators=n_estimators,
+            max_depth=6,
+            learning_rate=0.05,
+            subsample=0.8,
+            colsample_bytree=0.8,
+            enable_categorical=len(cat_cols) > 0,
+            eval_metric="auc",
+            random_state=42,
+            n_jobs=-1,
+        )
+        clf.fit(X_tr, y_train)
+        report(
+            label,
+            clf.predict_proba(X_va)[:, 1],
+            clf.predict_proba(X_te)[:, 1],
+        )
+        return clf, fcols
 
     print("  Synthesizing automatic multi-hop schema-driven DFS features...")
     auto_all = auto_dfs_features(db, all_rows)
-    n_tr, n_va = len(train_df), len(val_df)
-    auto_tr = auto_all.iloc[:n_tr].reset_index(drop=True)
-    auto_va = auto_all.iloc[n_tr : n_tr + n_va].reset_index(drop=True)
-    auto_te = auto_all.iloc[n_tr + n_va :].reset_index(drop=True)
-
     auto_feat_cols = [c for c in auto_all.columns if c not in ("zone_id", "timestamp")]
     auto_cat_cols = [
         c for c in auto_feat_cols if not pd.api.types.is_numeric_dtype(auto_all[c])
     ]
     print(f"  Automatic DFS generated {len(auto_feat_cols)} features across all {len(db.table_dict)} tables.")
 
-    model_b3_auto = xgb.XGBClassifier(
-        n_estimators=300,
-        max_depth=6,
-        learning_rate=0.05,
-        subsample=0.8,
-        colsample_bytree=0.8,
-        enable_categorical=True,
-        eval_metric="auc",
-        random_state=42,
-        n_jobs=-1,
-    )
-    model_b3_auto.fit(prepare_xgb_matrix(auto_tr, auto_feat_cols, auto_cat_cols), y_train)
-    report(
-        "3a. XGBoost (Automatic DFS)",
-        model_b3_auto.predict_proba(prepare_xgb_matrix(auto_va, auto_feat_cols, auto_cat_cols))[:, 1],
-        model_b3_auto.predict_proba(prepare_xgb_matrix(auto_te, auto_feat_cols, auto_cat_cols))[:, 1],
-    )
+    print("  Synthesizing manual_dfs_features (v1)...")
+    man1_all = manual_dfs_features(db, all_rows)
+    man1_cols = [c for c in man1_all.columns if c not in ("zone_id", "timestamp")]
+    print(f"  Manual DFS v1 generated {len(man1_cols)} features.")
 
-    print("  Synthesizing manual domain-specific multi-table features...")
-    man_all = manual_dfs_features(db, all_rows)
-    man_feat_cols = [c for c in man_all.columns if c not in ("zone_id", "timestamp")]
-    print(f"  Manual DFS generated {len(man_feat_cols)} features.")
+    print("  Synthesizing manual_dfs_features2 (v2)...")
+    man2_all = manual_dfs_features2(db, all_rows)
+    man2_cols = [c for c in man2_all.columns if c not in ("zone_id", "timestamp")]
+    print(f"  Manual DFS v2 generated {len(man2_cols)} features.")
 
-    comb_all = pd.concat([auto_all, man_all[man_feat_cols]], axis=1)
-    comb_feat_cols = auto_feat_cols + man_feat_cols
-    comb_tr = comb_all.iloc[:n_tr].reset_index(drop=True)
-    comb_va = comb_all.iloc[n_tr : n_tr + n_va].reset_index(drop=True)
-    comb_te = comb_all.iloc[n_tr + n_va :].reset_index(drop=True)
+    eval_xgb_feature_set("3a. XGBoost (Automatic DFS)", auto_all, auto_cat_cols, n_estimators=300)
+    eval_xgb_feature_set("3b. XGBoost (Manual v1 Only)", man1_all, [], n_estimators=400)
+    eval_xgb_feature_set("3c. XGBoost (Manual v2 Only)", man2_all, [], n_estimators=400)
 
-    model_b3_comb = xgb.XGBClassifier(
-        n_estimators=400,
-        max_depth=6,
-        learning_rate=0.05,
-        subsample=0.8,
-        colsample_bytree=0.8,
-        enable_categorical=True,
-        eval_metric="auc",
-        random_state=42,
-        n_jobs=-1,
-    )
-    model_b3_comb.fit(prepare_xgb_matrix(comb_tr, comb_feat_cols, auto_cat_cols), y_train)
-    report(
-        "3b. XGBoost (Manual + Auto DFS)",
-        model_b3_comb.predict_proba(prepare_xgb_matrix(comb_va, comb_feat_cols, auto_cat_cols))[:, 1],
-        model_b3_comb.predict_proba(prepare_xgb_matrix(comb_te, comb_feat_cols, auto_cat_cols))[:, 1],
+    comb1_all = pd.concat([auto_all, man1_all[man1_cols]], axis=1)
+    eval_xgb_feature_set("3d. XGBoost (Auto + Manual v1)", comb1_all, auto_cat_cols, n_estimators=400)
+
+    comb2_all = pd.concat([auto_all, man2_all[man2_cols]], axis=1)
+    eval_xgb_feature_set("3e. XGBoost (Auto + Manual v2)", comb2_all, auto_cat_cols, n_estimators=400)
+
+    comb12_all = pd.concat([auto_all, man1_all[man1_cols], man2_all[man2_cols]], axis=1)
+    model_b3_all, comb12_cols = eval_xgb_feature_set(
+        "3f. XGBoost (Auto + Manual v1 + v2)", comb12_all, auto_cat_cols, n_estimators=400
     )
 
-    importances = pd.Series(model_b3_comb.feature_importances_, index=comb_feat_cols).sort_values(ascending=False)
-    print("\nTop 10 Most Important Features (3b):")
+    importances = pd.Series(model_b3_all.feature_importances_, index=comb12_cols).sort_values(ascending=False)
+    print("\nTop 10 Most Important Features (3f):")
     for fname, imp in importances.head(10).items():
         print(f"  {fname:45s}: {imp:.4f}")
 
     print("\n" + "=" * 75)
     print("FINAL SUMMARY COMPARISON TABLE")
     print("=" * 75)
-    summary_df = pd.DataFrame(results).T
+    summary_df = pd.DataFrame(results).T.sort_values("Val ROC-AUC", ascending=False)
     print(summary_df.to_string(float_format=lambda x: f"{x:.4f}"))
 
 

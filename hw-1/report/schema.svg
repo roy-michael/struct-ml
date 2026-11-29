@@ -1,0 +1,267 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1380" height="387" viewBox="0 0 1380 387" font-family="Helvetica, Arial, sans-serif">
+<defs>
+  <style>
+    .tbl-title { font-size: 11.5px; font-weight: 700; fill: #FFFFFF; }
+    .tbl-count { font-size: 10px; font-style: italic; fill: #E9EFF7; }
+    .col-name  { font-size: 10.5px; fill: #1F2937; }
+    .col-key   { font-size: 10.5px; font-style: italic; font-weight: 600; fill: #111827; }
+    .badge     { font-size: 9.5px; font-weight: 700; font-style: italic; }
+    .dtype     { font-size: 10px; font-style: italic; fill: #5F6B7A; }
+  </style>
+</defs>
+<g id="edges">
+  <path d="M 236.0 155.0 C 266.6 155.0, 273.4 225.0, 304.0 225.0" fill="none" stroke="#6E7B8B" stroke-width="1.35"/>
+  <line x1="242.0" y1="150.0" x2="242.0" y2="160.0" stroke="#6E7B8B" stroke-width="1.4"/>
+  <path d="M 295.0 225.0 L 304.0 220.5 M 295.0 225.0 L 304.0 229.5" fill="none" stroke="#6E7B8B" stroke-width="1.35"/>
+  <path d="M 516.0 205.0 C 546.6 205.0, 553.4 295.0, 584.0 295.0" fill="none" stroke="#6E7B8B" stroke-width="1.35"/>
+  <line x1="522.0" y1="200.0" x2="522.0" y2="210.0" stroke="#6E7B8B" stroke-width="1.4"/>
+  <path d="M 575.0 295.0 L 584.0 290.5 M 575.0 295.0 L 584.0 299.5" fill="none" stroke="#6E7B8B" stroke-width="1.35"/>
+  <path d="M 236.0 155.0 C 266.6 155.0, 273.4 77.0, 304.0 77.0" fill="none" stroke="#6E7B8B" stroke-width="1.35"/>
+  <line x1="242.0" y1="150.0" x2="242.0" y2="160.0" stroke="#6E7B8B" stroke-width="1.4"/>
+  <path d="M 295.0 77.0 L 304.0 72.5 M 295.0 77.0 L 304.0 81.5" fill="none" stroke="#6E7B8B" stroke-width="1.35"/>
+  <path d="M 516.0 57.0 C 546.6 57.0, 553.4 77.0, 584.0 77.0" fill="none" stroke="#6E7B8B" stroke-width="1.35"/>
+  <line x1="522.0" y1="52.0" x2="522.0" y2="62.0" stroke="#6E7B8B" stroke-width="1.4"/>
+  <path d="M 575.0 77.0 L 584.0 72.5 M 575.0 77.0 L 584.0 81.5" fill="none" stroke="#6E7B8B" stroke-width="1.35"/>
+  <path d="M 516.0 205.0 C 546.6 205.0, 553.4 97.0, 584.0 97.0" fill="none" stroke="#6E7B8B" stroke-width="1.35"/>
+  <line x1="522.0" y1="200.0" x2="522.0" y2="210.0" stroke="#6E7B8B" stroke-width="1.4"/>
+  <path d="M 575.0 97.0 L 584.0 92.5 M 575.0 97.0 L 584.0 101.5" fill="none" stroke="#6E7B8B" stroke-width="1.35"/>
+  <path d="M 796.0 57.0 C 826.6 57.0, 833.4 77.0, 864.0 77.0" fill="none" stroke="#6E7B8B" stroke-width="1.35"/>
+  <line x1="802.0" y1="52.0" x2="802.0" y2="62.0" stroke="#6E7B8B" stroke-width="1.4"/>
+  <path d="M 855.0 77.0 L 864.0 72.5 M 855.0 77.0 L 864.0 81.5" fill="none" stroke="#6E7B8B" stroke-width="1.35"/>
+  <path d="M 1076.0 57.0 C 1106.6 57.0, 1113.4 205.0, 1144.0 205.0" fill="none" stroke="#6E7B8B" stroke-width="1.35"/>
+  <line x1="1082.0" y1="52.0" x2="1082.0" y2="62.0" stroke="#6E7B8B" stroke-width="1.4"/>
+  <path d="M 1135.0 205.0 L 1144.0 200.5 M 1135.0 205.0 L 1144.0 209.5" fill="none" stroke="#6E7B8B" stroke-width="1.35"/>
+  <path d="M 796.0 275.0 C 836.0 275.0, 814.0 373.0, 970.0 373.0 S 1104.0 225.0, 1144.0 225.0" fill="none" stroke="#6E7B8B" stroke-width="1.35"/>
+  <line x1="802.0" y1="270.0" x2="802.0" y2="280.0" stroke="#6E7B8B" stroke-width="1.4"/>
+  <path d="M 1135.0 225.0 L 1144.0 220.5 M 1135.0 225.0 L 1144.0 229.5" fill="none" stroke="#6E7B8B" stroke-width="1.35"/>
+  <path d="M 1076.0 57.0 C 1106.6 57.0, 1113.4 77.0, 1144.0 77.0" fill="none" stroke="#6E7B8B" stroke-width="1.35"/>
+  <line x1="1082.0" y1="52.0" x2="1082.0" y2="62.0" stroke="#6E7B8B" stroke-width="1.4"/>
+  <path d="M 1135.0 77.0 L 1144.0 72.5 M 1135.0 77.0 L 1144.0 81.5" fill="none" stroke="#6E7B8B" stroke-width="1.35"/>
+</g>
+<g id="tables">
+  <g id="table-states">
+    <rect x="24" y="120" width="212" height="85" rx="4" ry="4" fill="#EDEFF2" stroke="#C8D0DC" stroke-width="1.2"/>
+    <path d="M 24 124 Q 24 120 28 120 L 232 120 Q 236 120 236 124 L 236 145 L 24 145 Z" fill="#5273A6"/>
+    <text x="32" y="136.5" class="tbl-title">states</text>
+    <text x="228" y="136.5" text-anchor="end" class="tbl-count">69 rows</text>
+    <rect x="24.6" y="145" width="210.8" height="20" fill="#FCEFC7"/>
+    <line x1="24" y1="145" x2="236" y2="145" stroke="#C8D0DC" stroke-width="0.7"/>
+    <text x="32" y="158.5" class="col-key">state_id</text>
+    <text x="228" y="158.5" text-anchor="end" class="badge" fill="#B0791A">PK</text>
+    <rect x="24.6" y="165" width="210.8" height="20" fill="#EDEFF2"/>
+    <line x1="24" y1="165" x2="236" y2="165" stroke="#C8D0DC" stroke-width="0.7"/>
+    <text x="32" y="178.5" class="col-name">state_fips</text>
+    <text x="228" y="178.5" text-anchor="end" class="dtype">int</text>
+    <path d="M 24.6 185 L 235.4 185 L 235.4 201.6 Q 235.4 204.4 232.6 204.4 L 27.4 204.4 Q 24.6 204.4 24.6 201.6 Z" fill="#EDEFF2"/>
+    <line x1="24" y1="185" x2="236" y2="185" stroke="#C8D0DC" stroke-width="0.7"/>
+    <text x="32" y="198.5" class="col-name">state</text>
+    <text x="228" y="198.5" text-anchor="end" class="dtype">str</text>
+  </g>
+  <g id="table-zones">
+    <rect x="304" y="170" width="212" height="125" rx="4" ry="4" fill="#EDEFF2" stroke="#C8D0DC" stroke-width="1.2"/>
+    <path d="M 304 174 Q 304 170 308 170 L 512 170 Q 516 170 516 174 L 516 195 L 304 195 Z" fill="#5273A6"/>
+    <text x="312" y="186.5" class="tbl-title">zones</text>
+    <text x="508" y="186.5" text-anchor="end" class="tbl-count">8.6K rows</text>
+    <rect x="304.6" y="195" width="210.8" height="20" fill="#FCEFC7"/>
+    <line x1="304" y1="195" x2="516" y2="195" stroke="#C8D0DC" stroke-width="0.7"/>
+    <text x="312" y="208.5" class="col-key">zone_id</text>
+    <text x="508" y="208.5" text-anchor="end" class="badge" fill="#B0791A">PK</text>
+    <rect x="304.6" y="215" width="210.8" height="20" fill="#DEE8F6"/>
+    <line x1="304" y1="215" x2="516" y2="215" stroke="#C8D0DC" stroke-width="0.7"/>
+    <text x="312" y="228.5" class="col-key">state_id</text>
+    <text x="508" y="228.5" text-anchor="end" class="badge" fill="#3C5F96">FK</text>
+    <rect x="304.6" y="235" width="210.8" height="20" fill="#EDEFF2"/>
+    <line x1="304" y1="235" x2="516" y2="235" stroke="#C8D0DC" stroke-width="0.7"/>
+    <text x="312" y="248.5" class="col-name">cz_fips</text>
+    <text x="508" y="248.5" text-anchor="end" class="dtype">int</text>
+    <rect x="304.6" y="255" width="210.8" height="20" fill="#EDEFF2"/>
+    <line x1="304" y1="255" x2="516" y2="255" stroke="#C8D0DC" stroke-width="0.7"/>
+    <text x="312" y="268.5" class="col-name">cz_name</text>
+    <text x="508" y="268.5" text-anchor="end" class="dtype">str</text>
+    <path d="M 304.6 275 L 515.4 275 L 515.4 291.6 Q 515.4 294.4 512.6 294.4 L 307.4 294.4 Q 304.6 294.4 304.6 291.6 Z" fill="#EDEFF2"/>
+    <line x1="304" y1="275" x2="516" y2="275" stroke="#C8D0DC" stroke-width="0.7"/>
+    <text x="312" y="288.5" class="col-name">cz_type</text>
+    <text x="508" y="288.5" text-anchor="end" class="dtype">str</text>
+  </g>
+  <g id="table-places">
+    <rect x="584" y="240" width="212" height="85" rx="4" ry="4" fill="#EDEFF2" stroke="#C8D0DC" stroke-width="1.2"/>
+    <path d="M 584 244 Q 584 240 588 240 L 792 240 Q 796 240 796 244 L 796 265 L 584 265 Z" fill="#5273A6"/>
+    <text x="592" y="256.5" class="tbl-title">places</text>
+    <text x="788" y="256.5" text-anchor="end" class="tbl-count">93K rows</text>
+    <rect x="584.6" y="265" width="210.8" height="20" fill="#FCEFC7"/>
+    <line x1="584" y1="265" x2="796" y2="265" stroke="#C8D0DC" stroke-width="0.7"/>
+    <text x="592" y="278.5" class="col-key">place_id</text>
+    <text x="788" y="278.5" text-anchor="end" class="badge" fill="#B0791A">PK</text>
+    <rect x="584.6" y="285" width="210.8" height="20" fill="#DEE8F6"/>
+    <line x1="584" y1="285" x2="796" y2="285" stroke="#C8D0DC" stroke-width="0.7"/>
+    <text x="592" y="298.5" class="col-key">zone_id</text>
+    <text x="788" y="298.5" text-anchor="end" class="badge" fill="#3C5F96">FK</text>
+    <path d="M 584.6 305 L 795.4 305 L 795.4 321.6 Q 795.4 324.4 792.6 324.4 L 587.4 324.4 Q 584.6 324.4 584.6 321.6 Z" fill="#EDEFF2"/>
+    <line x1="584" y1="305" x2="796" y2="305" stroke="#C8D0DC" stroke-width="0.7"/>
+    <text x="592" y="318.5" class="col-name">place_name</text>
+    <text x="788" y="318.5" text-anchor="end" class="dtype">str</text>
+  </g>
+  <g id="table-episodes">
+    <rect x="304" y="22" width="212" height="105" rx="4" ry="4" fill="#EDEFF2" stroke="#C8D0DC" stroke-width="1.2"/>
+    <path d="M 304 26 Q 304 22 308 22 L 512 22 Q 516 22 516 26 L 516 47 L 304 47 Z" fill="#5273A6"/>
+    <text x="312" y="38.5" class="tbl-title">episodes</text>
+    <text x="508" y="38.5" text-anchor="end" class="tbl-count">212K rows</text>
+    <rect x="304.6" y="47" width="210.8" height="20" fill="#FCEFC7"/>
+    <line x1="304" y1="47" x2="516" y2="47" stroke="#C8D0DC" stroke-width="0.7"/>
+    <text x="312" y="60.5" class="col-key">episode_id</text>
+    <text x="508" y="60.5" text-anchor="end" class="badge" fill="#B0791A">PK</text>
+    <rect x="304.6" y="67" width="210.8" height="20" fill="#DEE8F6"/>
+    <line x1="304" y1="67" x2="516" y2="67" stroke="#C8D0DC" stroke-width="0.7"/>
+    <text x="312" y="80.5" class="col-key">state_id</text>
+    <text x="508" y="80.5" text-anchor="end" class="badge" fill="#3C5F96">FK</text>
+    <rect x="304.6" y="87" width="210.8" height="20" fill="#DFF1E1"/>
+    <line x1="304" y1="87" x2="516" y2="87" stroke="#C8D0DC" stroke-width="0.7"/>
+    <text x="312" y="100.5" class="col-name">begin_date_time</text>
+    <text x="508" y="100.5" text-anchor="end" class="badge" fill="#2F855A">TIME</text>
+    <path d="M 304.6 107 L 515.4 107 L 515.4 123.6 Q 515.4 126.4 512.6 126.4 L 307.4 126.4 Q 304.6 126.4 304.6 123.6 Z" fill="#EDEFF2"/>
+    <line x1="304" y1="107" x2="516" y2="107" stroke="#C8D0DC" stroke-width="0.7"/>
+    <text x="312" y="120.5" class="col-name">episode_narrative</text>
+    <text x="508" y="120.5" text-anchor="end" class="dtype">str</text>
+  </g>
+  <g id="table-episode_zones">
+    <rect x="584" y="22" width="212" height="105" rx="4" ry="4" fill="#EDEFF2" stroke="#C8D0DC" stroke-width="1.2"/>
+    <path d="M 584 26 Q 584 22 588 22 L 792 22 Q 796 22 796 26 L 796 47 L 584 47 Z" fill="#5273A6"/>
+    <text x="592" y="38.5" class="tbl-title">episode_zones</text>
+    <text x="788" y="38.5" text-anchor="end" class="tbl-count">830K rows</text>
+    <rect x="584.6" y="47" width="210.8" height="20" fill="#FCEFC7"/>
+    <line x1="584" y1="47" x2="796" y2="47" stroke="#C8D0DC" stroke-width="0.7"/>
+    <text x="592" y="60.5" class="col-key">episode_zone_id</text>
+    <text x="788" y="60.5" text-anchor="end" class="badge" fill="#B0791A">PK</text>
+    <rect x="584.6" y="67" width="210.8" height="20" fill="#DEE8F6"/>
+    <line x1="584" y1="67" x2="796" y2="67" stroke="#C8D0DC" stroke-width="0.7"/>
+    <text x="592" y="80.5" class="col-key">episode_id</text>
+    <text x="788" y="80.5" text-anchor="end" class="badge" fill="#3C5F96">FK</text>
+    <rect x="584.6" y="87" width="210.8" height="20" fill="#DEE8F6"/>
+    <line x1="584" y1="87" x2="796" y2="87" stroke="#C8D0DC" stroke-width="0.7"/>
+    <text x="592" y="100.5" class="col-key">zone_id</text>
+    <text x="788" y="100.5" text-anchor="end" class="badge" fill="#3C5F96">FK</text>
+    <path d="M 584.6 107 L 795.4 107 L 795.4 123.6 Q 795.4 126.4 792.6 126.4 L 587.4 126.4 Q 584.6 126.4 584.6 123.6 Z" fill="#DFF1E1"/>
+    <line x1="584" y1="107" x2="796" y2="107" stroke="#C8D0DC" stroke-width="0.7"/>
+    <text x="592" y="120.5" class="col-name">begin_date_time</text>
+    <text x="788" y="120.5" text-anchor="end" class="badge" fill="#2F855A">TIME</text>
+  </g>
+  <g id="table-events">
+    <rect x="864" y="22" width="212" height="325" rx="4" ry="4" fill="#EDEFF2" stroke="#C8D0DC" stroke-width="1.2"/>
+    <path d="M 864 26 Q 864 22 868 22 L 1072 22 Q 1076 22 1076 26 L 1076 47 L 864 47 Z" fill="#5273A6"/>
+    <text x="872" y="38.5" class="tbl-title">events</text>
+    <text x="1068" y="38.5" text-anchor="end" class="tbl-count">1.28M rows</text>
+    <rect x="864.6" y="47" width="210.8" height="20" fill="#FCEFC7"/>
+    <line x1="864" y1="47" x2="1076" y2="47" stroke="#C8D0DC" stroke-width="0.7"/>
+    <text x="872" y="60.5" class="col-key">event_id</text>
+    <text x="1068" y="60.5" text-anchor="end" class="badge" fill="#B0791A">PK</text>
+    <rect x="864.6" y="67" width="210.8" height="20" fill="#DEE8F6"/>
+    <line x1="864" y1="67" x2="1076" y2="67" stroke="#C8D0DC" stroke-width="0.7"/>
+    <text x="872" y="80.5" class="col-key">episode_zone_id</text>
+    <text x="1068" y="80.5" text-anchor="end" class="badge" fill="#3C5F96">FK</text>
+    <rect x="864.6" y="87" width="210.8" height="20" fill="#DFF1E1"/>
+    <line x1="864" y1="87" x2="1076" y2="87" stroke="#C8D0DC" stroke-width="0.7"/>
+    <text x="872" y="100.5" class="col-name">begin_date_time</text>
+    <text x="1068" y="100.5" text-anchor="end" class="badge" fill="#2F855A">TIME</text>
+    <rect x="864.6" y="107" width="210.8" height="20" fill="#EDEFF2"/>
+    <line x1="864" y1="107" x2="1076" y2="107" stroke="#C8D0DC" stroke-width="0.7"/>
+    <text x="872" y="120.5" class="col-name">damage_crops_usd</text>
+    <text x="1068" y="120.5" text-anchor="end" class="dtype">float</text>
+    <rect x="864.6" y="127" width="210.8" height="20" fill="#EDEFF2"/>
+    <line x1="864" y1="127" x2="1076" y2="127" stroke="#C8D0DC" stroke-width="0.7"/>
+    <text x="872" y="140.5" class="col-name">damage_property_usd</text>
+    <text x="1068" y="140.5" text-anchor="end" class="dtype">float</text>
+    <rect x="864.6" y="147" width="210.8" height="20" fill="#EDEFF2"/>
+    <line x1="864" y1="147" x2="1076" y2="147" stroke="#C8D0DC" stroke-width="0.7"/>
+    <text x="872" y="160.5" class="col-name">magnitude</text>
+    <text x="1068" y="160.5" text-anchor="end" class="dtype">float</text>
+    <rect x="864.6" y="167" width="210.8" height="20" fill="#EDEFF2"/>
+    <line x1="864" y1="167" x2="1076" y2="167" stroke="#C8D0DC" stroke-width="0.7"/>
+    <text x="872" y="180.5" class="col-name">total_damage_usd</text>
+    <text x="1068" y="180.5" text-anchor="end" class="dtype">float</text>
+    <rect x="864.6" y="187" width="210.8" height="20" fill="#EDEFF2"/>
+    <line x1="864" y1="187" x2="1076" y2="187" stroke="#C8D0DC" stroke-width="0.7"/>
+    <text x="872" y="200.5" class="col-name">deaths_direct</text>
+    <text x="1068" y="200.5" text-anchor="end" class="dtype">int</text>
+    <rect x="864.6" y="207" width="210.8" height="20" fill="#EDEFF2"/>
+    <line x1="864" y1="207" x2="1076" y2="207" stroke="#C8D0DC" stroke-width="0.7"/>
+    <text x="872" y="220.5" class="col-name">deaths_indirect</text>
+    <text x="1068" y="220.5" text-anchor="end" class="dtype">int</text>
+    <rect x="864.6" y="227" width="210.8" height="20" fill="#EDEFF2"/>
+    <line x1="864" y1="227" x2="1076" y2="227" stroke="#C8D0DC" stroke-width="0.7"/>
+    <text x="872" y="240.5" class="col-name">injuries_direct</text>
+    <text x="1068" y="240.5" text-anchor="end" class="dtype">int</text>
+    <rect x="864.6" y="247" width="210.8" height="20" fill="#EDEFF2"/>
+    <line x1="864" y1="247" x2="1076" y2="247" stroke="#C8D0DC" stroke-width="0.7"/>
+    <text x="872" y="260.5" class="col-name">injuries_indirect</text>
+    <text x="1068" y="260.5" text-anchor="end" class="dtype">int</text>
+    <rect x="864.6" y="267" width="210.8" height="20" fill="#EDEFF2"/>
+    <line x1="864" y1="267" x2="1076" y2="267" stroke="#C8D0DC" stroke-width="0.7"/>
+    <text x="872" y="280.5" class="col-name">event_narrative</text>
+    <text x="1068" y="280.5" text-anchor="end" class="dtype">str</text>
+    <rect x="864.6" y="287" width="210.8" height="20" fill="#EDEFF2"/>
+    <line x1="864" y1="287" x2="1076" y2="287" stroke="#C8D0DC" stroke-width="0.7"/>
+    <text x="872" y="300.5" class="col-name">event_type</text>
+    <text x="1068" y="300.5" text-anchor="end" class="dtype">str</text>
+    <rect x="864.6" y="307" width="210.8" height="20" fill="#EDEFF2"/>
+    <line x1="864" y1="307" x2="1076" y2="307" stroke="#C8D0DC" stroke-width="0.7"/>
+    <text x="872" y="320.5" class="col-name">magnitude_type</text>
+    <text x="1068" y="320.5" text-anchor="end" class="dtype">str</text>
+    <path d="M 864.6 327 L 1075.4 327 L 1075.4 343.6 Q 1075.4 346.4 1072.6 346.4 L 867.4 346.4 Q 864.6 346.4 864.6 343.6 Z" fill="#EDEFF2"/>
+    <line x1="864" y1="327" x2="1076" y2="327" stroke="#C8D0DC" stroke-width="0.7"/>
+    <text x="872" y="340.5" class="col-name">source</text>
+    <text x="1068" y="340.5" text-anchor="end" class="dtype">str</text>
+  </g>
+  <g id="table-event_locations">
+    <rect x="1144" y="150" width="212" height="165" rx="4" ry="4" fill="#EDEFF2" stroke="#C8D0DC" stroke-width="1.2"/>
+    <path d="M 1144 154 Q 1144 150 1148 150 L 1352 150 Q 1356 150 1356 154 L 1356 175 L 1144 175 Z" fill="#5273A6"/>
+    <text x="1152" y="166.5" class="tbl-title">event_locations</text>
+    <text x="1348" y="166.5" text-anchor="end" class="tbl-count">1.28M rows</text>
+    <rect x="1144.6" y="175" width="210.8" height="20" fill="#FCEFC7"/>
+    <line x1="1144" y1="175" x2="1356" y2="175" stroke="#C8D0DC" stroke-width="0.7"/>
+    <text x="1152" y="188.5" class="col-key">location_id</text>
+    <text x="1348" y="188.5" text-anchor="end" class="badge" fill="#B0791A">PK</text>
+    <rect x="1144.6" y="195" width="210.8" height="20" fill="#DEE8F6"/>
+    <line x1="1144" y1="195" x2="1356" y2="195" stroke="#C8D0DC" stroke-width="0.7"/>
+    <text x="1152" y="208.5" class="col-key">event_id</text>
+    <text x="1348" y="208.5" text-anchor="end" class="badge" fill="#3C5F96">FK</text>
+    <rect x="1144.6" y="215" width="210.8" height="20" fill="#DEE8F6"/>
+    <line x1="1144" y1="215" x2="1356" y2="215" stroke="#C8D0DC" stroke-width="0.7"/>
+    <text x="1152" y="228.5" class="col-key">place_id</text>
+    <text x="1348" y="228.5" text-anchor="end" class="badge" fill="#3C5F96">FK</text>
+    <rect x="1144.6" y="235" width="210.8" height="20" fill="#DFF1E1"/>
+    <line x1="1144" y1="235" x2="1356" y2="235" stroke="#C8D0DC" stroke-width="0.7"/>
+    <text x="1152" y="248.5" class="col-name">begin_date_time</text>
+    <text x="1348" y="248.5" text-anchor="end" class="badge" fill="#2F855A">TIME</text>
+    <rect x="1144.6" y="255" width="210.8" height="20" fill="#EDEFF2"/>
+    <line x1="1144" y1="255" x2="1356" y2="255" stroke="#C8D0DC" stroke-width="0.7"/>
+    <text x="1152" y="268.5" class="col-name">latitude</text>
+    <text x="1348" y="268.5" text-anchor="end" class="dtype">float</text>
+    <rect x="1144.6" y="275" width="210.8" height="20" fill="#EDEFF2"/>
+    <line x1="1144" y1="275" x2="1356" y2="275" stroke="#C8D0DC" stroke-width="0.7"/>
+    <text x="1152" y="288.5" class="col-name">longitude</text>
+    <text x="1348" y="288.5" text-anchor="end" class="dtype">float</text>
+    <path d="M 1144.6 295 L 1355.4 295 L 1355.4 311.6 Q 1355.4 314.4 1352.6 314.4 L 1147.4 314.4 Q 1144.6 314.4 1144.6 311.6 Z" fill="#EDEFF2"/>
+    <line x1="1144" y1="295" x2="1356" y2="295" stroke="#C8D0DC" stroke-width="0.7"/>
+    <text x="1152" y="308.5" class="col-name">location_index</text>
+    <text x="1348" y="308.5" text-anchor="end" class="dtype">int</text>
+  </g>
+  <g id="table-fatalities">
+    <rect x="1144" y="22" width="212" height="85" rx="4" ry="4" fill="#EDEFF2" stroke="#C8D0DC" stroke-width="1.2"/>
+    <path d="M 1144 26 Q 1144 22 1148 22 L 1352 22 Q 1356 22 1356 26 L 1356 47 L 1144 47 Z" fill="#5273A6"/>
+    <text x="1152" y="38.5" class="tbl-title">fatalities</text>
+    <text x="1348" y="38.5" text-anchor="end" class="tbl-count">17K rows</text>
+    <rect x="1144.6" y="47" width="210.8" height="20" fill="#FCEFC7"/>
+    <line x1="1144" y1="47" x2="1356" y2="47" stroke="#C8D0DC" stroke-width="0.7"/>
+    <text x="1152" y="60.5" class="col-key">fatality_id</text>
+    <text x="1348" y="60.5" text-anchor="end" class="badge" fill="#B0791A">PK</text>
+    <rect x="1144.6" y="67" width="210.8" height="20" fill="#DEE8F6"/>
+    <line x1="1144" y1="67" x2="1356" y2="67" stroke="#C8D0DC" stroke-width="0.7"/>
+    <text x="1152" y="80.5" class="col-key">event_id</text>
+    <text x="1348" y="80.5" text-anchor="end" class="badge" fill="#3C5F96">FK</text>
+    <path d="M 1144.6 87 L 1355.4 87 L 1355.4 103.6 Q 1355.4 106.4 1352.6 106.4 L 1147.4 106.4 Q 1144.6 106.4 1144.6 103.6 Z" fill="#DFF1E1"/>
+    <line x1="1144" y1="87" x2="1356" y2="87" stroke="#C8D0DC" stroke-width="0.7"/>
+    <text x="1152" y="100.5" class="col-name">fatality_date</text>
+    <text x="1348" y="100.5" text-anchor="end" class="badge" fill="#2F855A">TIME</text>
+  </g>
+</g>
+</svg>

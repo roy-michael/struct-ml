@@ -1,0 +1,275 @@
+\documentclass{article}
+
+\usepackage{arxiv}
+
+\usepackage[utf8]{inputenc} % allow utf-8 input
+\usepackage[T1]{fontenc}    % use 8-bit T1 fonts
+\usepackage{hyperref}       % hyperlinks
+\usepackage{url}            % simple URL typesetting
+\usepackage{booktabs}       % professional-quality tables
+\usepackage{amsfonts}       % blackboard math symbols
+\usepackage{amsmath}        % math formatting
+\usepackage{nicefrac}       % compact symbols for 1/2, etc.
+\usepackage{microtype}      % microtypography
+\usepackage{graphicx}
+\usepackage{natbib}
+\usepackage{enumitem}
+\usepackage{xcolor}
+
+\setlist[itemize]{leftmargin=1.4em, itemsep=1.5pt, topsep=2pt, parsep=0pt}
+\setlist[enumerate]{leftmargin=1.4em, itemsep=1.5pt, topsep=2pt, parsep=0pt}
+
+\title{Designing a Relational Prediction Task on NOAA Severe Weather Events (\texttt{rel-noaa-storms})}
+
+\author{
+  Roy Michael \\
+  \texttt{roy.mchl@gmail.com}
+}
+
+\date{}
+
+\renewcommand{\headeright}{Homework 1 Report}
+\renewcommand{\undertitle}{Selected Topics on Deep Learning over Structured Data --- Homework 1}
+\renewcommand{\shorttitle}{\texttt{rel-noaa-storms}: Zone-Level Storm Damage Prediction}
+
+\hypersetup{
+  pdftitle={Designing a Relational Prediction Task on NOAA Severe Weather Events},
+  pdfauthor={Roy Michael},
+  pdfkeywords={RelBench, Relational Deep Learning, NOAA Storm Events, Deep Feature Synthesis, XGBoost}
+}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+We construct \texttt{rel-noaa-storms}, an 8-table RelBench-compatible relational database of U.S.\ severe weather events from 2006--2025 ($3{,}718{,}818$ tuples), and define \texttt{zone-damage}, a quarterly entity-level binary classification task predicting whether an active National Weather Service (NWS) county or forecast zone will experience damaging weather within the next 90 days. Across temporal validation (2022--2023) and test (2024--2025) splits, a non-discriminating global majority baseline scores $0.5000$ ROC-AUC, per-zone historical majority scores $0.6318$ test ROC-AUC, and a target-table-only XGBoost baseline reaches $0.7636$. Adding multi-table relational features via Deep Feature Synthesis (DFS) lifts performance substantially: automatic schema-driven DFS achieves $0.8002$ test ROC-AUC, while a compact 35-feature manual relational feature set (\texttt{Manual v2})---incorporating dense zero-padded lookback grids, same-quarter seasonality, log-damage scaling, wind/hail measurement semantics, reporting source mix, spatial centroids, and leave-one-out state activity---reaches $\mathbf{0.8847}$ validation and $\mathbf{0.8646}$ test ROC-AUC with verified zero temporal leakage.
+\end{abstract}
+
+% ==============================================================================
+\section{The Data}
+\label{sec:data}
+
+\paragraph{Dataset Source and Domain.}
+The database is derived from the public Kaggle dataset \emph{US Severe Weather Losses (1950--2026)}~\citep{noaa2026kaggle},\footnote{\url{https://www.kaggle.com/datasets/darkmatternet/us-severe-weather-losses-1950-2026}} which compiles official NOAA National Centers for Environmental Information (NCEI) Storm Events records alongside U.S.\ Bureau of Labor Statistics CPI-U inflation adjustments (base year 2026, series \texttt{CUUR0000SA0}). The raw release spans $2{,}036{,}230$ storm events (1950--2026), $1{,}812{,}347$ geo-referenced location records, and $24{,}878$ fatality records. It is not included in RelBench~\citep{robinson2024relbench}, 4DBInfer, or the Join.
+
+\paragraph{Time-Window Filtering and Schema Design.}
+In \texttt{prepare\_data.py}, we restrict events to 2006--2025 ($1{,}281{,}690$ events): starting at 2006 ensures consistent \texttt{episode\_id} grouping, detailed storm narratives ($73.76\%$ non-empty vs.\ largely absent prior to 2006), and full coverage across all modern NOAA event categories, while ending at 2025 avoids partial 2026 reporting backfill lag. Rather than leaving the data as a flat table or a simple star schema, we normalize it into an \textbf{8-table non-star relational schema} featuring multi-hop hierarchies, a many-to-many temporal bridge, and structural cycles (Figure~\ref{fig:schema}):
+\begin{itemize}
+  \item \textbf{Static Geographic Hierarchy (\texttt{states} $\leftarrow$ \texttt{zones} $\leftarrow$ \texttt{places}):} U.S.\ states/territories (\texttt{states}) decompose into NWS county, public forecast, and marine zones (\texttt{zones}). Because the same geographic name (e.g., Autauga, AL) can appear both as a county (\texttt{cz\_type='C'}, \texttt{cz\_fips=1}) and as a forecast zone (\texttt{cz\_type='Z'}, \texttt{cz\_fips=41}), we construct unique \texttt{zone\_id} surrogate keys from \texttt{state + cz\_type + cz\_name} ($3{,}276$ \texttt{C}, $5{,}151$ \texttt{Z}, and $191$ \texttt{M} zones). Named sub-zone localities form \texttt{places}.
+  \item \textbf{Multi-Zone Storm Episodes (\texttt{episodes} $\leftrightarrow$ \texttt{episode\_zones} $\leftarrow$ \texttt{events}):} Synoptic weather systems (\texttt{episodes}, linked to \texttt{states}) frequently impact multiple zones simultaneously. We model this many-to-many relationship explicitly via the temporal bridge \texttt{episode\_zones}, creating a cycle \texttt{states} $\leftarrow$ \texttt{episodes} $\leftarrow$ \texttt{episode\_zones} $\rightarrow$ \texttt{zones} $\rightarrow$ \texttt{states}. Individual hazard \texttt{events} link to \texttt{episode\_zones}, carrying physical measurements, CPI-adjusted property/crop/total USD losses, casualty counts, and narratives.
+  \item \textbf{Fine-Grained Impact Leaves (\texttt{event\_locations}, \texttt{fatalities}):} \texttt{event\_locations} links \texttt{events} to \texttt{places} (forming a second cycle \texttt{zones} $\leftarrow$ \texttt{episode\_zones} $\leftarrow$ \texttt{events} $\leftarrow$ \texttt{event\_locations} $\rightarrow$ \texttt{places} $\rightarrow$ \texttt{zones}) with latitude, longitude, and multi-point track ordering (\texttt{location\_index}). \texttt{fatalities} records individual deaths per event.
+\end{itemize}
+In addition to the RelBench Parquet + \texttt{manifest.yaml} export (verified with \texttt{load\_example.py}), we materialize a relational SQLite mirror (\texttt{as\_sqlite.py}) with enforced primary/foreign keys and verify \textbf{0 referential integrity violations} via \texttt{PRAGMA foreign\_key\_check} across all $3{,}718{,}818$ rows.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{schema.pdf}
+  \caption{Entity-relationship diagram of \texttt{rel-noaa-storms} (generated from \texttt{manifest.yaml} and \texttt{db/*.parquet} as \texttt{schema.svg}). Yellow denotes primary keys (PK), blue foreign keys (FK), green temporal columns (TIME), and gray feature columns.}
+  \label{fig:schema}
+\end{figure}
+
+% ==============================================================================
+\section{Dataset Statistics}
+\label{sec:stats}
+
+Table~\ref{tab:db_stats} summarizes the 8 tables across the full 2006--2025 export ($3{,}718{,}818$ tuples) and the RelBench test-cutoff view returned by \texttt{dataset.get\_db()} ($3{,}327{,}439$ tuples strictly before \texttt{2024-01-01}). Across all 44 columns, the schema spans all required modalities: 17 key columns (PK/FK), 13 numeric columns, 6 categorical columns (e.g., 55 \texttt{event\_type}s, 71 reporting \texttt{source}s, 5 \texttt{magnitude\_type}s, 3 \texttt{cz\_type}s), 3 text columns (\texttt{place\_name}, \texttt{episode\_narrative}, \texttt{event\_narrative}), and 5 timestamp columns.
+
+\begin{table}[h]
+  \caption{Database statistics for \texttt{rel-noaa-storms}: tuple counts (full 2006--2025 vs.\ RelBench cutoff $< \text{2024-01-01}$), time spans, and column counts by type (Key = PK/FK, Num = int/float, Cat = categorical, Txt = text, Date = datetime).}
+  \label{tab:db_stats}
+  \centering
+  \small
+  \setlength{\tabcolsep}{4.5pt}
+  \begin{tabular}{lrrlccccc}
+    \toprule
+    Table & Full Rows & Cutoff Rows & Time Column (Span) & Key & Num & Cat & Txt & Date \\
+    \midrule
+    \texttt{states}          & $69$          & $69$          & --- (static) & 1 & 1 & 1 & 0 & 0 \\
+    \texttt{zones}           & $8{,}618$     & $8{,}618$     & --- (static) & 2 & 1 & 2 & 0 & 0 \\
+    \texttt{places}          & $92{,}723$    & $92{,}723$    & --- (static) & 2 & 0 & 0 & 1 & 0 \\
+    \texttt{episodes}        & $212{,}015$   & $192{,}308$   & \texttt{begin\_date\_time} (06-01--25-12) & 2 & 0 & 0 & 1 & 1 \\
+    \texttt{episode\_zones}  & $830{,}342$   & $745{,}767$   & \texttt{begin\_date\_time} (06-01--25-12) & 3 & 0 & 0 & 0 & 1 \\
+    \texttt{events}          & $1{,}281{,}690$ & $1{,}139{,}980$ & \texttt{begin\_date\_time} (06-01--25-12) & 2 & 8 & 3 & 1 & 1 \\
+    \texttt{event\_locations}& $1{,}275{,}892$ & $1{,}132{,}541$ & \texttt{begin\_date\_time} (06-01--25-12) & 3 & 3 & 0 & 0 & 1 \\
+    \texttt{fatalities}      & $17{,}469$    & $15{,}433$    & \texttt{fatality\_date} (06-01--25-12) & 2 & 0 & 0 & 0 & 1 \\
+    \midrule
+    \textbf{Total}           & $\mathbf{3{,}718{,}818}$ & $\mathbf{3{,}327{,}439}$ & 20-year span (2006--2025) & \textbf{17} & \textbf{13} & \textbf{6} & \textbf{3} & \textbf{5} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+% ==============================================================================
+\section{The Task}
+\label{sec:task}
+
+\paragraph{Task Definition (\texttt{zone-damage}).}
+We define an entity-level binary classification task on \texttt{zones}. To exclude near-empty or deprecated zones (e.g., retired marine/forecast codes), we retain the $7{,}703$ active zones with $\ge 5$ recorded events prior to \texttt{val\_timestamp} ($4{,}384$ \texttt{Z}, $3{,}216$ \texttt{C}, $103$ \texttt{M}). At each quarterly anchor timestamp $t \in \{\text{Jan 1, Apr 1, Jul 1, Oct 1}\}$, the task predicts whether \texttt{zone\_id} will experience at least one damaging severe weather event ($\texttt{total\_damage\_usd} > 0$) during the non-overlapping 90-day future horizon $[t, t + 90\text{d})$, evaluated via \textbf{ROC-AUC}. We chose binary occurrence rather than raw dollar totals because weather losses span orders of magnitude (from $\$500$ wind gusts to multi-billion-dollar hurricanes), making binary damage risk well-calibrated for downstream classification while preserving extreme tail behavior for future work.
+
+\paragraph{Temporal Split Cutoffs.}
+We set \texttt{val\_timestamp = 2022-01-01} and \texttt{test\_timestamp = 2024-01-01}. Training anchors begin at \texttt{2007-01-01} rather than \texttt{2006-01-01} so that every training instance has at least a full 1-year (4-quarter) historical lookback buffer in 2006. Because the prediction horizon is 90 days and anchors step quarterly ($\ge 90$ days apart), the last training window ends before \texttt{2022-01-01} (\texttt{2021-10-01} $+\,90\text{d} = \texttt{2021-12-30}$) and the last validation window ends before \texttt{2024-01-01}.
+
+% ==============================================================================
+\section{Label Distribution per Split}
+\label{sec:labels}
+
+Table~\ref{tab:label_dist} reports the split sizes and class balance across all $585{,}428$ target rows. Across every split, positive rates stay within $14.05\%$--$18.45\%$, comfortably satisfying the $>10\%$ class-balance requirement. Across the 20-year timeline, we observe two notable patterns: (i)~strong \textbf{quarterly seasonality} (Q2 convective peak at $19.3\%$--$24.3\%$ and Q3 at $16.5\%$--$20.7\%$, versus Q1 $12.0\%$--$15.9\%$ and Q4 $6.4\%$--$12.9\%$); and (ii)~a \textbf{secular downward shift} from $20.1\%$--$24.0\%$ in 2007--2012 to $14.7\%$--$18.3\%$ in 2013--2021 and $\sim 14.1\%$ in 2022--2025, reflecting evolving NWS storm reporting practices and recent weather variance.
+
+\begin{table}[h]
+  \caption{Target label distribution (\texttt{has\_damage}) across temporal splits of \texttt{zone-damage} ($7{,}703$ active zones).}
+  \label{tab:label_dist}
+  \centering
+  \small
+  \setlength{\tabcolsep}{4.5pt}
+  \begin{tabular}{llcccccc}
+    \toprule
+    Split & Anchor Span & Qtrs & Total Rows & Pos.\ ($y=1$) & Neg.\ ($y=0$) & Pos.\ Rate & Q4--Q2 Range \\
+    \midrule
+    Train & 2007-01-01 -- 2021-10-01 & 60 & $462{,}180$ & $85{,}287$ & $376{,}893$ & $18.45\%$ & $12.89\%$--$24.34\%$ \\
+    Val   & 2022-01-01 -- 2023-10-01 & 8  & $61{,}624$  & $8{,}693$  & $52{,}931$  & $14.11\%$ & $6.89\%$--$19.26\%$ \\
+    Test  & 2024-01-01 -- 2025-10-01 & 8  & $61{,}624$  & $8{,}659$  & $52{,}965$  & $14.05\%$ & $6.36\%$--$19.93\%$ \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+% ==============================================================================
+\section{Additional Features}
+\label{sec:features}
+
+In \texttt{test\_xgboost.py}, we implemented both automatic schema-driven DFS~\citep{kanter2015deep} and two domain-engineered manual DFS pipelines in DuckDB SQL (chosen over SQLite \texttt{strftime} and raw NumPy for native \texttt{DATE\_TRUNC} windowing and $\sim$4$\times$--30$\times$ faster multi-table joins):
+\begin{enumerate}
+  \item \textbf{Automatic Multi-Hop DFS (\texttt{auto\_dfs\_features}, 45 features):} Programmatically traverses foreign-key paths from \texttt{zones} via BFS up to depth 3: attaches static entity and 1-hop parent attributes (\texttt{zones}, \texttt{states}), static child counts (\texttt{places}), 1--3-hop temporal child aggregations (\texttt{episode\_zones}, \texttt{events}, \texttt{event\_locations}, \texttt{fatalities}) using \texttt{COUNT}/\texttt{SUM}/\texttt{MEAN}/\texttt{MAX} over numeric columns strictly prior to $t$, and 2-hop sibling state counts (\texttt{episodes} $\rightarrow$ \texttt{states}).
+  \item \textbf{Manual DFS v1 (\texttt{manual\_dfs\_features}, 32 features):} Addresses four structural gaps observed in Automatic DFS: (a)~aligning features with the binary target via \texttt{had\_dmg\_quarter}, \texttt{n\_dmg\_events}, and skew-resistant $\ln(1+\text{USD})$ sums; (b)~constructing a dense $(\texttt{zone\_id} \times \texttt{quarter})$ calendar grid zero-padded before windowing so rolling \texttt{1Q}, \texttt{4Q}, and \texttt{12Q} lookbacks measure true calendar time rather than ``last $k$ active storm quarters''; (c)~adding same-quarter seasonality (\texttt{PARTITION BY zone\_id, q\_num}) and exact recency (\texttt{days\_since\_event}, \texttt{days\_since\_dmg}); and (d)~extracting categorical/text/multi-hop signals (7 severe event types, narrative lengths, \texttt{avg\_ep\_zones} breadth, \texttt{n\_distinct\_places\_hit}, and state-level pooling).
+  \item \textbf{Manual DFS v2 (\texttt{manual\_dfs\_features2}, 35 features):} Refined through empirical inspection of the SQLite/DuckDB distributions:
+  \begin{itemize}
+    \item \emph{Measurement-type and reporting-source semantics:} Exploratory queries revealed that raw \texttt{magnitude} mixes wind knots and hail inches ($47\%$ null), whereas \texttt{magnitude\_type} strongly separates damage likelihood: Estimated Gusts (\texttt{EG}, $323{,}171$ rows) are $52.76\%$ damaging vs.\ only $9.93\%$ for Measured Gusts (\texttt{MG}, $130{,}228$ rows), because forecasters estimate gusts from observed damage while weather stations record gusts in open fields. Hail damage rises monotonically with diameter ($\ge 1.75''$: $19.4\%$--$27.3\%$ vs.\ $<1''$: $3.3\%$). Similarly, \texttt{Emergency Manager} ($44.5\%$ damaging) and \texttt{Law Enforcement} ($37.5\%$) reports far exceed automated \texttt{Mesonet} ($6.9\%$) or \texttt{ASOS} ($8.4\%$). \texttt{Manual v2} adds \texttt{n\_eg\_wind}, \texttt{eg\_wind\_share}, \texttt{n\_large\_hail}, and \texttt{n\_em\_le\_reports}.
+    \item \emph{De-duplicating contained columns:} Verification showed $\texttt{total\_damage\_usd} = \texttt{damage\_property\_usd} + \texttt{damage\_crops\_usd}$ with zero exceptions, and property damage accounts for $96.5\%$ of damaging events (crop-only is $3.5\%$). Dropping raw \texttt{damage\_property\_usd} avoids tree split dilution.
+    \item \emph{Smooth spatial coordinates \& leave-one-out neighbor pooling:} Replaces high-cardinality string memorization (\texttt{cz\_name}) and noisy narrative lengths with historical event coordinate centroids (\texttt{avg\_lat}, \texttt{avg\_lon}) and leave-one-out neighbor state activity ($\text{state} - \text{zone}$), preventing double-counting the target zone inside its state aggregate.
+  \end{itemize}
+\end{enumerate}
+
+% ==============================================================================
+\section{Temporal Leakage Handling}
+\label{sec:leakage}
+
+\paragraph{Leakage Safeguards and Cutoff Verification.}
+We enforce four safeguards against temporal leakage: (1)~\texttt{dataset.get\_db()} strips all temporal table rows at or after \texttt{test\_timestamp = 2024-01-01}; (2)~quarterly anchors and 90-day horizons $[t, t+90\text{d})$ never overlap; (3)~all SQL window specifications end strictly at \texttt{ROWS BETWEEN ... AND 1 PRECEDING} on \texttt{DATE\_TRUNC('quarter', ...)}, guaranteeing only records with $\texttt{time\_col} < t$ enter features at anchor $t$ (verified: minimum \texttt{days\_since\_event} $=1$ day and minimum \texttt{days\_since\_dmg} $=1$ day across all rows); and (4)~a direct cutoff verification comparing \texttt{manual\_dfs\_features2} at \texttt{2022-01-01} on the full database vs.\ a database strictly truncated $< \text{2022-01-01}$ yielded a maximum absolute difference of $5.68 \times 10^{-14}$ (pure floating-point summation rounding on centroids).
+
+\paragraph{Static and Future-Derived Columns Kept.}
+Three static or global-horizon constructs remain in the database and are acceptable: (i)~\texttt{states} and \texttt{zones} metadata (\texttt{cz\_type}, \texttt{cz\_name}, \texttt{cz\_fips}), representing fixed NWS administrative geography across 2006--2025; (ii)~\texttt{places}, a static gazetteer extracted from 2006--2025 \texttt{storm\_locations}---\texttt{manual\_dfs\_features2} aggregates only \emph{prior} \texttt{event\_locations} ($<t$), while \texttt{auto\_dfs\_features} uses only the static place count per zone as a settlement-density proxy; and (iii)~\texttt{cpi\_adjustment\_factor} (2026-base normalization) and \texttt{fatalities.fatality\_date} fallback to \texttt{begin\_date\_time} when null ($<1\%$ of fatalities), neither of which alters $\texttt{total\_damage\_usd} > 0$ or crosses quarter boundaries.
+
+% ==============================================================================
+\section{Baseline Results}
+\label{sec:results}
+
+Per standard RelBench practice, ROC-AUC is reported strictly on \texttt{val} and \texttt{test} (evaluating on \texttt{train} measures memorization and, for historical target-rate baselines, leaks row labels). Table~\ref{tab:baselines} presents all evaluated baselines, including XGBoost~\citep{chen2016xgboost} models over target-table, automatic DFS, and manual DFS features. Note that \texttt{1b} and \texttt{1c} use an expanding historical window (\texttt{train + val}) when scoring \texttt{test}, whereas all XGBoost models (\texttt{2} and \texttt{3a--3f}) are trained strictly on \texttt{train} (2007--2021) so \texttt{val} vs.\ \texttt{test} directly reflects temporal generalization.
+
+\begin{table}[h]
+  \caption{Baseline ROC-AUC on \texttt{rel-noaa-storms} / \texttt{zone-damage} (sorted by Validation ROC-AUC).}
+  \label{tab:baselines}
+  \centering
+  \small
+  \begin{tabular}{llccc}
+    \toprule
+    ID & Model / Feature Set & \# Features & Val ROC-AUC & Test ROC-AUC \\
+    \midrule
+    \textbf{3c} & \textbf{XGBoost (\texttt{Manual v2 Only})} & \textbf{35} & \textbf{0.8847} & \textbf{0.8646} \\
+    3b & XGBoost (\texttt{Manual v1 Only}) & 32 & 0.8843 & 0.8566 \\
+    3d & XGBoost (Auto + Manual v1) & 77 & 0.8789 & 0.8564 \\
+    3e & XGBoost (Auto + Manual v2) & 80 & 0.8787 & 0.8562 \\
+    3f & XGBoost (Auto + Manual v1 + v2) & 112 & 0.8782 & 0.8534 \\
+    3a & XGBoost (Automatic DFS) & 45 & 0.8230 & 0.8002 \\
+    \midrule
+    1c & Per-Zone Historical Rate (train+val $\to$ test) & 1 & 0.8068 & 0.8037 \\
+    2  & XGBoost (Target Table Only: \texttt{zone\_id}, time) & 4 & 0.7656 & 0.7636 \\
+    1b & Per-Zone Historical Majority (hw-1 prompt Baseline 1) & 1 & 0.6375 & 0.6318 \\
+    1a & Global Historical Majority (constant $0$ lower bound) & 1 & 0.5000 & 0.5000 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+% ==============================================================================
+\section{Discussion of Results}
+\label{sec:discussion}
+
+\begin{itemize}
+  \item \textbf{Task Difficulty Sweet Spot:} \texttt{1a} achieves exactly $0.5000$ ROC-AUC because a constant prediction ties every positive--negative pair (even though constant-0 accuracy is $85.89\%$ due to imbalance). \texttt{1b} ($0.6318$ test) and \texttt{2} ($0.7636$ test) show clear baseline signal, while \texttt{3c} reaches $0.8646$ test ROC-AUC---neither trivial ($<0.90$) nor random, leaving meaningful headroom for Relational Deep Learning in Homework~2.
+  \item \textbf{Why Compact \texttt{Manual v2} (35 features) Outperforms 77--112 Combined Features:} Combining Automatic DFS with Manual DFS consistently \emph{lowers} generalization (\texttt{3d}/\texttt{3e}/\texttt{3f} $<$ \texttt{3b}/\texttt{3c}) despite zero leakage. Three mechanisms explain this: (i)~Automatic DFS exposes high-cardinality categorical IDs (\texttt{auto\_zones\_cz\_name}, \texttt{auto\_states\_state}) that encourage memorizing 2007--2021 zone identities; (ii)~all-time cumulative counts/sums grow monotonically with \texttt{year}, drifting out of distribution as the positive rate declines from $18.45\%$ to $14.05\%$; and (iii)~45 redundant/noisy columns (unscaled USD totals, mixed-unit \texttt{magnitude}) dilute \texttt{colsample\_bytree=0.8} splits. In \texttt{3c}, the top feature importances are \texttt{man2\_z\_dmg\_q\_rate\_12q} ($0.3384$), \texttt{man2\_z\_same\_q\_dmg\_rate} ($0.2250$), \texttt{man2\_z\_dmg\_events\_12q} ($0.1028$), \texttt{man2\_z\_dmg\_events\_4q} ($0.0430$), \texttt{man2\_z\_same\_q\_dmg\_events} ($0.0430$), and \texttt{man2\_z\_days\_since\_dmg} ($0.0327$).
+  \item \textbf{Why Relational Structure Yields Further Gains (Homework 2 Outlook):} Predicting severe weather damage is inherently relational and spatio-temporal. A zone's risk depends on multi-hop synoptic storm propagation across \texttt{episodes} $\leftrightarrow$ \texttt{episode\_zones} $\rightarrow$ \texttt{zones}, hyperlocal place recurrence (\texttt{event\_locations} $\rightarrow$ \texttt{places}), and joint interactions on \texttt{events} nodes between \texttt{event\_type}, \texttt{magnitude\_type}, \texttt{magnitude}, \texttt{source}, and rich free-text narratives (\texttt{event\_narrative}, \texttt{episode\_narrative}). Tabular DFS discards text semantics and collapses graphs into fixed hand-crafted aggregates; Relational Deep Learning~\citep{fey2024relational} via heterogeneous temporal GNNs can learn message-passing representations directly over all 8 tables and text embeddings.
+\end{itemize}
+
+% ==============================================================================
+\section{AI-Tool Use}
+\label{sec:ai}
+
+An AI coding assistant was used iteratively across schema normalization (\texttt{prepare\_data.py}, \texttt{as\_sqlite.py}), exploratory SQLite/DuckDB querying, baseline feature engineering (\texttt{test\_xgboost.py}, \texttt{hw-1.ipynb}), debugging (e.g., resolving DuckDB's \texttt{avg(BOOLEAN)} binder error, Jupyter's \texttt{importlib.reload} module caching, and SQLite's non-aggregated \texttt{GROUP BY} row-selection behavior), and structuring this report. Every AI-generated artifact was independently verified: (1)~\texttt{load\_example.py} confirmed RelBench loading and test-label masking; (2)~SQLite \texttt{PRAGMA foreign\_key\_check} verified $0$ constraint violations across all $3{,}718{,}818$ rows; (3)~direct database queries confirmed feature hypotheses (\texttt{magnitude\_type}, \texttt{cz\_type}, and $\texttt{total} = \texttt{property} + \texttt{crops}$); (4)~the \texttt{2022-01-01} cutoff test verified zero temporal leakage ($5.68 \times 10^{-14}$ max float delta); and (5)~all baseline ROC-AUC numbers were reproduced directly by executing \texttt{test\_xgboost.py} and \texttt{hw-1.ipynb}.
+
+% ==============================================================================
+{\sloppy
+\bibliographystyle{unsrtnat}
+\bibliography{references}
+}
+
+% ==============================================================================
+\newpage
+\appendix
+\section{Exploratory Findings \& Feature Engineering Details}
+\label{app:details}
+
+\paragraph{NOAA Field Diagnostics Driving Manual Feature Design.}
+Direct SQL inspection of \texttt{rel\_noaa\_storms.sqlite} uncovered several domain nuances that guided the progression from Automatic DFS (\texttt{3a}) to Manual DFS v1 (\texttt{3b}) and Manual DFS v2 (\texttt{3c}):
+
+\begin{table}[h]
+  \caption{Empirical damage rates ($\texttt{total\_damage\_usd} > 0$) across NOAA \texttt{magnitude\_type}, Hail diameter bins, and selected reporting \texttt{source} categories (2006--2025, $N = 1{,}281{,}690$ events).}
+  \label{tab:eda_diagnostics}
+  \centering
+  \small
+  \setlength{\tabcolsep}{5pt}
+  \begin{tabular}{llrr}
+    \toprule
+    Dimension & Category / Slice & Event Count & Damage Rate ($>0$) \\
+    \midrule
+    \texttt{magnitude\_type} & \texttt{EG} (Estimated Gust, knots)        & $323{,}171$ & $52.76\%$ \\
+                             & \texttt{ES} (Estimated Sustained, knots)   & $1{,}798$   & $34.09\%$ \\
+                             & \texttt{NONE} (Hail inches / non-wind)     & $818{,}827$ & $13.30\%$ \\
+                             & \texttt{MG} (Measured Gust, knots)         & $130{,}228$ & $9.93\%$  \\
+                             & \texttt{MS} (Measured Sustained, knots)    & $7{,}666$   & $6.90\%$  \\
+    \midrule
+    \texttt{Hail} diameter   & $< 1.00''$ / $1.00''$--$1.74''$ / $1.75''$--$2.49''$ / $\ge 2.50''$ & $219{,}467$ total & $3.29\%$ / $5.61\%$ / $19.40\%$ / $27.28\%$ \\
+    \midrule
+    \texttt{source} (selected)& \texttt{Emergency Manager} / \texttt{Law Enforcement} & high-severity & $44.5\%$ / $37.5\%$ \\
+                             & \texttt{ASOS} / \texttt{Mesonet} (automated stations) & automated & $8.4\%$ / $6.9\%$ \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\paragraph{Summary of Synthesized Feature Groups.}
+\begin{itemize}
+  \item \textbf{Automatic DFS (\texttt{auto\_dfs\_features}, 45 features):} Static attributes from \texttt{zones} and \texttt{states}; static child count \texttt{auto\_places\_\_count}; and cumulative prior-quarter \texttt{COUNT}/\texttt{SUM}/\texttt{MEAN}/\texttt{MAX} across \texttt{episode\_zones} (1-hop), \texttt{events} (2-hop), \texttt{event\_locations} (2-hop via \texttt{places}), \texttt{fatalities} (3-hop), and \texttt{states\_episodes} (2-hop sibling).
+  \item \textbf{Manual DFS v1 (\texttt{manual\_dfs\_features}, 32 features):} Calendar features (\texttt{man\_year}, \texttt{man\_quarter}); 1Q/4Q/12Q/all-time/same-quarter zone event counts, damaging event counts, quarter damage rates, log-damage sums, severe-event counts, episode counts, distinct places hit, and location sightings; all-time damage-to-event ratio, average episode zone breadth, average event/episode narrative lengths, exact days since last event and last damaging event; and state-level 1Q/4Q/same-quarter aggregates.
+  \item \textbf{Manual DFS v2 (\texttt{manual\_dfs\_features2}, 35 features):} Retains the dense-grid 1Q/4Q/12Q/all-time/same-quarter zone damage rates, log-damage, severe-event counts, place hits, and exact recency; adds \texttt{EG} wind counts/share, large hail ($\ge 1.75''$) count, \texttt{Emergency Manager}/\texttt{Law Enforcement} report counts/share, historical zone coordinate centroid (\texttt{avg\_lat}, \texttt{avg\_lon}), and leave-one-out neighbor state activity (\texttt{nbr\_dmg\_events}, \texttt{nbr\_dmg\_zones}, \texttt{nbr\_same\_q\_avg\_dmg\_zones}, \texttt{nbr\_same\_q\_dmg\_ratio}); drops raw narrative lengths and redundant sub-totals.
+\end{itemize}
+
+\begin{table}[h]
+  \caption{Top 10 features by gain importance in the best-performing model (\texttt{3c. XGBoost Manual v2 Only}, 35 features).}
+  \label{tab:top_features}
+  \centering
+  \small
+  \begin{tabular}{llr}
+    \toprule
+    Feature Name & Mechanism / Relational Path & Importance \\
+    \midrule
+    \texttt{man2\_z\_dmg\_q\_rate\_12q}    & 3-year quarterly damage probability (\texttt{events} $\to$ \texttt{episode\_zones} $\to$ \texttt{zones}) & $0.3384$ \\
+    \texttt{man2\_z\_same\_q\_dmg\_rate}   & Historical same-calendar-quarter damage probability & $0.2250$ \\
+    \texttt{man2\_z\_dmg\_events\_12q}     & 3-year total damaging event count & $0.1028$ \\
+    \texttt{man2\_z\_dmg\_events\_4q}      & 1-year total damaging event count & $0.0430$ \\
+    \texttt{man2\_z\_same\_q\_dmg\_events} & Historical same-calendar-quarter damaging event count & $0.0430$ \\
+    \texttt{man2\_z\_days\_since\_dmg}     & Exact recency in days since prior damaging event & $0.0327$ \\
+    \texttt{man2\_quarter}                 & Target anchor calendar quarter ($1$--$4$) & $0.0179$ \\
+    \texttt{man2\_z\_same\_q\_events}      & Historical same-calendar-quarter total storm count & $0.0157$ \\
+    \texttt{man2\_year}                    & Target anchor calendar year & $0.0157$ \\
+    \texttt{man2\_z\_log\_dmg\_4q}         & 1-year $\sum \ln(1 + \texttt{total\_damage\_usd})$ & $0.0110$ \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\end{document}
