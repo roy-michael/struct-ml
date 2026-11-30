@@ -205,7 +205,7 @@ def main() -> None:
     parser.add_argument(
         "--dataset_dir",
         type=Path,
-        default=Path("hw-1/output"),
+        default=Path("output"),
         help="Path to RelBench output directory containing manifest.yaml and db/*.parquet.",
     )
     parser.add_argument(

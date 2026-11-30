@@ -1,3 +1,40 @@
+"""Data preparation pipeline for the `rel-noaa-storms` RelBench dataset.
+
+Normalizes raw NOAA NCEI Storm Events files from the Kaggle dataset
+*US Severe Weather Losses (1950-2026)* (`darkmatternet/us-severe-weather-losses-1950-2026`)
+into an 8-table RelBench-compatible relational database and constructs the quarterly
+entity-level binary classification task `zone-damage`.
+
+Expected input files in ``--raw_dir`` (``.parquet`` preferred, ``.csv`` fallback):
+    - ``storm_events.{parquet,csv}``
+    - ``storm_locations.{parquet,csv}``
+    - ``storm_fatalities.{parquet,csv}``
+
+Output directory structure written to ``--out_dir``::
+
+    <out_dir>/
+    ├── manifest.yaml                 # RelBench database schema & temporal split cutoffs
+    ├── db/
+    │   ├── states.parquet            # Static: U.S. states / territories
+    │   ├── zones.parquet             # Static: NWS county (C), forecast (Z), marine (M) zones
+    │   ├── places.parquet            # Static: named sub-zone localities
+    │   ├── episodes.parquet          # Temporal: synoptic multi-zone storm episodes
+    │   ├── episode_zones.parquet     # Temporal: many-to-many episode <-> zone bridge
+    │   ├── events.parquet            # Temporal: individual severe weather events & losses
+    │   ├── event_locations.parquet   # Temporal: geo-referenced event-to-place sightings
+    │   └── fatalities.parquet        # Temporal: individual storm-related fatalities
+    └── tasks/
+        └── zone-damage/
+            ├── manifest.yaml         # Task metadata (entity, target, 90-day horizon, ROC-AUC)
+            ├── train.parquet         # 2007-01-01 .. 2021-10-01 quarterly anchors
+            ├── val.parquet           # 2022-01-01 .. 2023-10-01 quarterly anchors
+            └── test.parquet          # 2024-01-01 .. 2025-10-01 quarterly anchors
+
+Usage::
+
+    python prepare_data.py --raw_dir ../datasets/noaa --out_dir output
+"""
+
 import argparse
 import shutil
 from pathlib import Path
@@ -5,15 +42,18 @@ import numpy as np
 import pandas as pd
 import yaml
 
+# ---------------------------------------------------------------------------
 # Dataset & task configuration
+# ---------------------------------------------------------------------------
 KAGGLE_DATASET = "darkmatternet/us-severe-weather-losses-1950-2026"
-START_YEAR = 2006  # Consistent episode_id, narratives, and all 48 NOAA event types
+START_YEAR = 2006  # Consistent episode_id, narratives, and full modern NOAA event types
 END_YEAR = 2025    # Last complete calendar year (avoids partial 2026 backfill lag)
-VAL_TIMESTAMP = "2022-01-01"
-TEST_TIMESTAMP = "2024-01-01"
-HORIZON_DAYS = 90  # Quarterly non-overlapping prediction horizon
-DAMAGE_THRESHOLD_USD = 0.0
+VAL_TIMESTAMP = "2022-01-01"   # Start of 2-year validation split (2022-2023)
+TEST_TIMESTAMP = "2024-01-01"  # Start of 2-year test split (2024-2025); RelBench DB cutoff
+HORIZON_DAYS = 90              # Non-overlapping quarterly prediction window [t, t + 90d)
+DAMAGE_THRESHOLD_USD = 0.0     # Positive CPI-adjusted total damage indicator threshold
 
+# RelBench table schema: primary key, temporal column (None for static tables), and foreign keys.
 SCHEMA = {
     "states":          {"pkey": "state_id",        "time_col": None,              "fkeys": {}},
     "zones":           {"pkey": "zone_id",         "time_col": None,              "fkeys": {"state_id": "states"}},
@@ -25,8 +65,20 @@ SCHEMA = {
     "fatalities":      {"pkey": "fatality_id",     "time_col": "fatality_date",   "fkeys": {"event_id": "events"}},
 }
 
+
 def read_raw_table(raw_path: Path, stem: str) -> pd.DataFrame:
-    """Load `<stem>.parquet` (or fallback `<stem>.csv`) with lowercase column names."""
+    """Load a raw NOAA table from Parquet (preferred) or CSV with normalized column names.
+
+    Args:
+        raw_path: Directory containing the raw NOAA source files.
+        stem: Base filename without extension (e.g., ``"storm_events"``).
+
+    Returns:
+        DataFrame with stripped, lowercase column names.
+
+    Raises:
+        FileNotFoundError: If neither ``<stem>.parquet`` nor ``<stem>.csv`` exists in ``raw_path``.
+    """
     for ext, reader in ((".parquet", pd.read_parquet), (".csv", lambda p: pd.read_csv(p, low_memory=False))):
         path = raw_path / f"{stem}{ext}"
         if path.exists():
@@ -38,7 +90,24 @@ def read_raw_table(raw_path: Path, stem: str) -> pd.DataFrame:
 
 
 def load_raw_events(raw_path: Path) -> pd.DataFrame:
-    """Load and clean raw storm events within [START_YEAR, END_YEAR]."""
+    """Load, filter, and standardize raw storm events within ``[START_YEAR, END_YEAR]``.
+
+    Performs the following cleaning steps:
+        1. Parses ``begin_datetime`` as timezone-naive ``begin_date_time`` and drops rows
+           missing timestamps or NOAA identifiers (``event_id``, ``episode_id``).
+        2. Restricts rows to ``START_YEAR <= year <= END_YEAR`` (2006-2025).
+        3. Uppercases and trims geographic fields (``state``, ``cz_type``, ``cz_name``) and
+           builds a composite ``raw_zone_key`` (``state_cz_type_cz_name``) so counties (``C``),
+           forecast zones (``Z``), and marine zones (``M``) sharing a name remain distinct.
+        4. Converts nominal property/crop damages to CPI-adjusted USD using
+           ``cpi_adjustment_factor`` and fills missing damage amounts with ``0.0``.
+
+    Args:
+        raw_path: Directory containing ``storm_events.{parquet,csv}``.
+
+    Returns:
+        Cleaned events DataFrame ready for relational normalization.
+    """
     df = read_raw_table(raw_path, "storm_events")
     df["begin_date_time"] = pd.to_datetime(df["begin_datetime"], errors="coerce").dt.tz_localize(None)
     df = df.dropna(subset=["begin_date_time", "event_id", "episode_id"])
@@ -51,6 +120,7 @@ def load_raw_events(raw_path: Path) -> pd.DataFrame:
     df["cz_type"] = df["cz_type"].fillna("U").astype(str).str.strip().str.upper()
     df["cz_name"] = df["cz_name"].fillna("UNKNOWN").astype(str).str.strip().str.upper()
     df["cz_fips"] = pd.to_numeric(df["cz_fips"], errors="coerce").fillna(-1).astype(np.int64)
+    # Composite natural key distinguishes county (C), forecast zone (Z), and marine (M) codes with identical names
     df["raw_zone_key"] = df["state"] + "_" + df["cz_type"] + "_" + df["cz_name"]
 
     cpi = pd.to_numeric(df["cpi_adjustment_factor"], errors="coerce").fillna(1.0).astype(np.float64)
@@ -61,7 +131,23 @@ def load_raw_events(raw_path: Path) -> pd.DataFrame:
 
 
 def build_database_tables(raw_path: Path) -> dict[str, pd.DataFrame]:
-    """Normalize raw NOAA files into the 8-table RelBench schema."""
+    """Normalize raw NOAA files into the 8-table RelBench relational schema.
+
+    Assigns dense zero-indexed ``int64`` surrogate primary keys to every table (sorted
+    deterministically by natural key or timestamp) and enforces exact foreign-key alignment
+    across:
+
+    - Static geography: ``states`` <- ``zones`` <- ``places``
+    - Temporal storm hierarchy: ``episodes`` <-> ``episode_zones`` <- ``events``
+    - Fine-grained impact leaves: ``event_locations`` (linking ``events`` & ``places``)
+      and ``fatalities`` (linking ``events``)
+
+    Args:
+        raw_path: Directory containing raw NOAA storm events, locations, and fatalities files.
+
+    Returns:
+        Dictionary mapping each table name in ``SCHEMA`` to its normalized DataFrame.
+    """
     raw = load_raw_events(raw_path)
 
     # 1. states (static)
@@ -84,7 +170,7 @@ def build_database_tables(raw_path: Path) -> dict[str, pd.DataFrame]:
     zone_map = dict(zip(zones["raw_zone_key"], zones["zone_id"]))
     zones = zones[["zone_id", "state_id", "cz_type", "cz_name", "cz_fips"]]
 
-    # 3. episodes (temporal)
+    # 3. episodes (temporal; episode timestamp is the earliest constituent event timestamp)
     episodes = (
         raw.groupby("raw_episode_id", as_index=False)
         .agg(
@@ -100,7 +186,7 @@ def build_database_tables(raw_path: Path) -> dict[str, pd.DataFrame]:
     ep_map = dict(zip(episodes["raw_episode_id"], episodes["episode_id"]))
     episodes = episodes[["episode_id", "state_id", "begin_date_time", "episode_narrative"]]
 
-    # 4. episode_zones (many-to-many temporal bridge)
+    # 4. episode_zones (many-to-many temporal bridge between episodes and zones)
     raw["episode_id"] = raw["raw_episode_id"].map(ep_map).astype(np.int64)
     raw["zone_id"] = raw["raw_zone_key"].map(zone_map).astype(np.int64)
     episode_zones = (
@@ -110,7 +196,7 @@ def build_database_tables(raw_path: Path) -> dict[str, pd.DataFrame]:
     )
     episode_zones.insert(0, "episode_zone_id", np.arange(len(episode_zones), dtype=np.int64))
 
-    # 5. events (temporal)
+    # 5. events (temporal; deduplicated on raw_event_id and linked to episode_zones)
     ev = (
         raw.drop_duplicates(subset=["raw_event_id"])
         .merge(episode_zones[["episode_id", "zone_id", "episode_zone_id"]], on=["episode_id", "zone_id"], how="left")
@@ -132,7 +218,7 @@ def build_database_tables(raw_path: Path) -> dict[str, pd.DataFrame]:
     ]
     events = ev[event_cols]
 
-    # 6. places (static) & 7. event_locations (temporal)
+    # 6. places (static gazetteer per zone) & 7. event_locations (temporal; inner-joined to 2006-2025 events)
     loc = read_raw_table(raw_path, "storm_locations").rename(columns={"event_id": "raw_event_id"})
     loc["raw_event_id"] = pd.to_numeric(loc["raw_event_id"], errors="coerce")
     loc = loc.merge(event_keys, on="raw_event_id", how="inner")
@@ -157,7 +243,7 @@ def build_database_tables(raw_path: Path) -> dict[str, pd.DataFrame]:
     ].sort_values(["begin_date_time", "event_id", "place_id"], ignore_index=True)
     event_locations.insert(0, "location_id", np.arange(len(event_locations), dtype=np.int64))
 
-    # 8. fatalities (temporal; fatality_date falls back to event begin_date_time when null)
+    # 8. fatalities (temporal; inner-joined to 2006-2025 events; fatality_date falls back to begin_date_time when null)
     fat = read_raw_table(raw_path, "storm_fatalities").rename(columns={"event_id": "raw_event_id"})
     fat["raw_event_id"] = pd.to_numeric(fat["raw_event_id"], errors="coerce")
     fat = fat.merge(event_keys[["raw_event_id", "event_id", "begin_date_time"]], on="raw_event_id", how="inner")
@@ -179,6 +265,14 @@ def build_database_tables(raw_path: Path) -> dict[str, pd.DataFrame]:
 
 
 def write_task(out_path: Path, name: str, manifest: dict, splits: dict[str, pd.DataFrame]) -> None:
+    """Persist a RelBench task directory containing ``manifest.yaml`` and split Parquet files.
+
+    Args:
+        out_path: Root output directory of the RelBench dataset.
+        name: Task name (subdirectory created under ``<out_path>/tasks/<name>``).
+        manifest: Task manifest dictionary serialized to YAML.
+        splits: Mapping of split name (``"train"``, ``"val"``, ``"test"``) to target DataFrame.
+    """
     task_dir = out_path / "tasks" / name
     task_dir.mkdir(parents=True, exist_ok=True)
     with open(task_dir / "manifest.yaml", "w", encoding="utf-8") as f:
@@ -197,7 +291,24 @@ def build_zone_tasks(
     horizon_days: int = HORIZON_DAYS,
     damage_threshold: float = DAMAGE_THRESHOLD_USD,
 ) -> None:
-    """Build quarterly 90-day zone-level classification ('zone-damage') and regression ('zone-loss') tasks."""
+    """Build and save the quarterly 90-day ``zone-damage`` binary classification task.
+
+    Retains active zones with at least 5 recorded events strictly before ``val_timestamp``
+    (preventing test/validation entity selection leakage). For each non-overlapping quarterly
+    anchor ``t`` (starting ``2007-01-01`` so every training row has a full 1-year 2006 lookback),
+    computes ``has_damage = 1[sum(total_damage_usd in [t, t + horizon)) > damage_threshold]``.
+    Split end dates are capped at ``cutoff - horizon`` so no label window crosses into the
+    next split.
+
+    Args:
+        events_df: Normalized ``events`` table DataFrame.
+        episode_zones_df: Normalized ``episode_zones`` bridge DataFrame.
+        out_path: Root output directory of the RelBench dataset.
+        val_timestamp: ISO date string marking the start of the validation split.
+        test_timestamp: ISO date string marking the start of the test split.
+        horizon_days: Forward prediction horizon in days (default: 90).
+        damage_threshold: Minimum cumulative CPI-adjusted USD damage for a positive label.
+    """
     val_ts, test_ts = pd.Timestamp(val_timestamp), pd.Timestamp(test_timestamp)
     max_ts = events_df["begin_date_time"].max()
     horizon = pd.Timedelta(days=horizon_days)
@@ -205,10 +316,11 @@ def build_zone_tasks(
     ev_zone = events_df[["episode_zone_id", "begin_date_time", "total_damage_usd"]].merge(
         episode_zones_df[["episode_zone_id", "zone_id"]], on="episode_zone_id", how="left"
     )
+    # Select active entity universe strictly from the pre-validation period
     train_counts = ev_zone.loc[ev_zone["begin_date_time"] < val_ts, "zone_id"].value_counts()
     active_zones = np.sort(train_counts[train_counts >= 5].index.to_numpy(dtype=np.int64))
 
-    # Per-zone sorted positive-damage timestamps and prefix sums for O(log N) window sums
+    # Precompute per-zone sorted positive-damage timestamps and prefix sums for O(log N) window sums
     dmg_df = ev_zone.loc[ev_zone["total_damage_usd"] > 0.0, ["zone_id", "begin_date_time", "total_damage_usd"]]
     dmg_df = dmg_df.sort_values(["zone_id", "begin_date_time"])
     dmg_by_zone: dict[int, tuple[np.ndarray, np.ndarray]] = {}
@@ -218,6 +330,7 @@ def build_zone_tasks(
         csum = np.concatenate(([0.0], np.cumsum(vals)))
         dmg_by_zone[int(zid)] = (times, csum)
 
+    # Start train at 2007-01-01 to guarantee a 1-year 2006 lookback buffer; cap each split at (next_cutoff - horizon)
     anchors_by_split = {
         "train": pd.date_range("2007-01-01", val_ts - horizon, freq="QS"),
         "val": pd.date_range(val_ts, test_ts - horizon, freq="QS"),
@@ -282,6 +395,16 @@ def build_zone_tasks(
 
 
 def prepare_data(raw_dir: str | Path, out_dir: str | Path = "output") -> None:
+    """Run the end-to-end RelBench dataset and task preparation pipeline.
+
+    Clears any existing contents at ``out_dir``, writes all 8 normalized database tables to
+    ``<out_dir>/db/*.parquet``, writes ``<out_dir>/manifest.yaml``, and builds the
+    ``zone-damage`` task under ``<out_dir>/tasks/zone-damage/``.
+
+    Args:
+        raw_dir: Path to directory containing raw NOAA Storm Events files.
+        out_dir: Destination directory for the generated RelBench dataset (default: ``"output"``).
+    """
     raw_path = Path(raw_dir).resolve()
     out_path = Path(out_dir).resolve()
     if out_path.exists():
@@ -324,9 +447,8 @@ if __name__ == "__main__":
     parser.add_argument(
         "--raw_dir",
         type=str,
-        default=None,
         required=True,
-        help="Path to raw NOAA CSV/Parquet files. If omitted, downloads automatically via kagglehub.",
+        help="Path to directory containing raw NOAA storm_events, storm_locations, and storm_fatalities files (Parquet or CSV).",
     )
     parser.add_argument("--out_dir", type=str, default="output", help="Path to output RelBench directory.")
     args = parser.parse_args()
