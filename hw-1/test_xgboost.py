@@ -244,11 +244,12 @@ def manual_dfs_features(
     db: relbench.base.Database,
     all_task_rows: pd.DataFrame,
 ) -> pd.DataFrame:
-    """Domain-specific multi-table join-aggregate features in DuckDB, strictly before t.timestamp.
+    """Compact multi-domain hybrid features in DuckDB (< t.timestamp).
 
-    Combines target-aligned zone history, EG wind & large-hail counts, reporting source mix,
-    hyperlocal place hits & coordinate centroid, same-quarter seasonality, and leave-one-out
-    neighbor state activity over dense 1Q / 4Q / 12Q / all / same-quarter windows.
+    Covers 6 distinct domains strictly prior to ``a.timestamp``:
+    target calendar, 1-year EWMA frequency+recency, same-quarter seasonality,
+    ``places`` settlement density, ``magnitude_type='EG'`` reporting share,
+    and ``states`` regional damage context (9 features total).
     """
     con = duckdb.connect()
     for tname, tbl in db.table_dict.items():
@@ -258,163 +259,85 @@ def manual_dfs_features(
     con.register("task_anchors", anchors)
 
     sql = """
-    WITH grid AS (
+    WITH ev_zq AS (
         SELECT
-            a.zone_id,
-            a.timestamp,
-            DATE_TRUNC('quarter', a.timestamp) AS q_ts,
-            EXTRACT(quarter FROM a.timestamp)::INT AS q_num,
-            z.state_id
+            ez.zone_id,
+            z.state_id,
+            DATE_TRUNC('quarter', e.begin_date_time) AS q_ts,
+            EXTRACT(quarter FROM e.begin_date_time)::INT AS q_num,
+            COUNT(*) AS n_events,
+            SUM(CASE WHEN e.total_damage_usd > 0 THEN 1 ELSE 0 END) AS n_dmg_events,
+            MAX(CASE WHEN e.total_damage_usd > 0 THEN 1 ELSE 0 END) AS had_dmg,
+            SUM(CASE WHEN e.magnitude_type = 'EG' THEN 1 ELSE 0 END) AS n_eg
+        FROM events e
+        JOIN episode_zones ez ON ez.episode_zone_id = e.episode_zone_id
+        JOIN zones z ON z.zone_id = ez.zone_id
+        GROUP BY 1, 2, 3, 4
+    ),
+    ev_sq AS (
+        SELECT
+            state_id,
+            q_ts,
+            q_num,
+            SUM(n_events) AS st_ev,
+            SUM(n_dmg_events) AS st_dmg_ev
+        FROM ev_zq
+        GROUP BY 1, 2, 3
+    ),
+    st_anchors AS (
+        SELECT DISTINCT z.state_id, a.timestamp
         FROM task_anchors a
         JOIN zones z ON z.zone_id = a.zone_id
     ),
-    ev_zq AS (
+    st_feats AS (
         SELECT
-            ez.zone_id,
-            DATE_TRUNC('quarter', e.begin_date_time) AS q_ts,
-            COUNT(*) AS n_events,
-            SUM(CASE WHEN e.total_damage_usd > 0 THEN 1 ELSE 0 END) AS n_dmg_events,
-            MAX(CASE WHEN e.total_damage_usd > 0 THEN 1 ELSE 0 END) AS had_dmg_quarter,
-            SUM(LN(1.0 + COALESCE(e.total_damage_usd, 0.0))) AS sum_log_dmg,
-            SUM(CASE WHEN e.magnitude_type = 'EG' THEN 1 ELSE 0 END) AS n_eg_wind,
-            SUM(CASE WHEN e.event_type = 'Hail' AND COALESCE(e.magnitude, 0.0) >= 1.75 THEN 1 ELSE 0 END) AS n_large_hail,
-            SUM(CASE WHEN e.event_type IN (
-                'Thunderstorm Wind', 'Hail', 'Tornado',
-                'Flash Flood', 'Flood', 'High Wind', 'Winter Storm'
-            ) THEN 1 ELSE 0 END) AS n_severe_events,
-            SUM(CASE WHEN e.source IN ('Emergency Manager', 'Law Enforcement') THEN 1 ELSE 0 END) AS n_em_le_reports,
-            MAX(e.begin_date_time) AS last_event_ts,
-            MAX(CASE WHEN e.total_damage_usd > 0 THEN e.begin_date_time END) AS last_dmg_ts
-        FROM events e
-        JOIN episode_zones ez ON ez.episode_zone_id = e.episode_zone_id
+            sa.state_id,
+            sa.timestamp,
+            COALESCE(SUM(CASE WHEN sq.q_num = EXTRACT(quarter FROM sa.timestamp) THEN sq.st_dmg_ev END), 0) * 1.0
+                / GREATEST(COALESCE(SUM(CASE WHEN sq.q_num = EXTRACT(quarter FROM sa.timestamp) THEN sq.st_ev END), 0), 1) AS man_st_same_q_dmg_ratio,
+            COALESCE(SUM(sq.st_dmg_ev * EXP(-DATE_DIFF('day', sq.q_ts, sa.timestamp) / 365.0)), 0.0)
+                / GREATEST(COALESCE(SUM(sq.st_ev * EXP(-DATE_DIFF('day', sq.q_ts, sa.timestamp) / 365.0)), 0.0), 1.0) AS man_st_ewma_dmg_ratio
+        FROM st_anchors sa
+        LEFT JOIN ev_sq sq
+            ON sq.state_id = sa.state_id
+           AND sq.q_ts < sa.timestamp
         GROUP BY 1, 2
     ),
-    loc_zq AS (
-        SELECT
-            p.zone_id,
-            DATE_TRUNC('quarter', el.begin_date_time) AS q_ts,
-            COUNT(DISTINCT el.place_id) AS n_places_hit,
-            SUM(CASE WHEN el.latitude IS NOT NULL THEN el.latitude ELSE 0.0 END) AS sum_lat,
-            COUNT(el.latitude) AS cnt_lat,
-            SUM(CASE WHEN el.longitude IS NOT NULL THEN el.longitude ELSE 0.0 END) AS sum_lon,
-            COUNT(el.longitude) AS cnt_lon
-        FROM event_locations el
-        JOIN places p ON p.place_id = el.place_id
-        GROUP BY 1, 2
-    ),
-    all_q AS (
-        SELECT DISTINCT q_ts FROM (
-            SELECT q_ts FROM grid
-            UNION
-            SELECT q_ts FROM ev_zq
-        )
-    ),
-    zone_timeline AS (
-        SELECT
-            z.zone_id,
-            z.state_id,
-            q.q_ts,
-            EXTRACT(quarter FROM q.q_ts)::INT AS q_num,
-            COALESCE(ev.n_events, 0) AS n_events,
-            COALESCE(ev.n_dmg_events, 0) AS n_dmg_events,
-            COALESCE(ev.had_dmg_quarter, 0) AS had_dmg_quarter,
-            COALESCE(ev.sum_log_dmg, 0.0) AS sum_log_dmg,
-            COALESCE(ev.n_eg_wind, 0) AS n_eg_wind,
-            COALESCE(ev.n_large_hail, 0) AS n_large_hail,
-            COALESCE(ev.n_severe_events, 0) AS n_severe_events,
-            COALESCE(ev.n_em_le_reports, 0) AS n_em_le_reports,
-            ev.last_event_ts,
-            ev.last_dmg_ts,
-            COALESCE(lq.n_places_hit, 0) AS n_places_hit,
-            COALESCE(lq.sum_lat, 0.0) AS sum_lat,
-            COALESCE(lq.cnt_lat, 0) AS cnt_lat,
-            COALESCE(lq.sum_lon, 0.0) AS sum_lon,
-            COALESCE(lq.cnt_lon, 0) AS cnt_lon
-        FROM (SELECT DISTINCT zone_id, state_id FROM grid) z
-        CROSS JOIN all_q q
-        LEFT JOIN ev_zq ev ON ev.zone_id = z.zone_id AND ev.q_ts = q.q_ts
-        LEFT JOIN loc_zq lq ON lq.zone_id = z.zone_id AND lq.q_ts = q.q_ts
-    ),
-    zone_with_state AS (
-        SELECT
-            zt.*,
-            SUM(n_dmg_events) OVER w_st - n_dmg_events AS nbr_dmg_events,
-            SUM(had_dmg_quarter) OVER w_st - had_dmg_quarter AS nbr_dmg_zones,
-            SUM(n_events) OVER w_st - n_events AS nbr_events
-        FROM zone_timeline zt
-        WINDOW w_st AS (PARTITION BY state_id, q_ts)
-    ),
-    zone_win AS (
-        SELECT
-            zone_id,
-            q_ts,
-            -- Prior 1Q (last 90d)
-            COALESCE(SUM(n_events) OVER w1, 0) AS man_z_events_1q,
-            COALESCE(SUM(n_dmg_events) OVER w1, 0) AS man_z_dmg_events_1q,
-            COALESCE(SUM(had_dmg_quarter) OVER w1, 0) AS man_z_had_dmg_1q,
-            COALESCE(SUM(sum_log_dmg) OVER w1, 0.0) AS man_z_log_dmg_1q,
-            COALESCE(SUM(n_eg_wind) OVER w1, 0) AS man_z_eg_wind_1q,
-            COALESCE(SUM(n_places_hit) OVER w1, 0) AS man_z_places_hit_1q,
-            COALESCE(SUM(nbr_dmg_events) OVER w1, 0) AS man_nbr_dmg_events_1q,
-            COALESCE(SUM(nbr_dmg_zones) OVER w1, 0) AS man_nbr_dmg_zones_1q,
-            -- Prior 4Q (last 1 year)
-            COALESCE(SUM(n_events) OVER w4, 0) AS man_z_events_4q,
-            COALESCE(SUM(n_dmg_events) OVER w4, 0) AS man_z_dmg_events_4q,
-            COALESCE(AVG(had_dmg_quarter) OVER w4, 0.0) AS man_z_dmg_q_rate_4q,
-            COALESCE(SUM(sum_log_dmg) OVER w4, 0.0) AS man_z_log_dmg_4q,
-            COALESCE(SUM(n_eg_wind) OVER w4, 0) AS man_z_eg_wind_4q,
-            COALESCE(SUM(n_large_hail) OVER w4, 0) AS man_z_large_hail_4q,
-            COALESCE(SUM(n_severe_events) OVER w4, 0) AS man_z_severe_4q,
-            COALESCE(SUM(n_em_le_reports) OVER w4, 0) AS man_z_em_le_4q,
-            COALESCE(SUM(n_places_hit) OVER w4, 0) AS man_z_places_hit_4q,
-            COALESCE(SUM(nbr_dmg_events) OVER w4, 0) AS man_nbr_dmg_events_4q,
-            -- Prior 12Q (last 3 years)
-            COALESCE(AVG(had_dmg_quarter) OVER w12, 0.0) AS man_z_dmg_q_rate_12q,
-            COALESCE(SUM(n_dmg_events) OVER w12, 0) AS man_z_dmg_events_12q,
-            -- All-time prior
-            COALESCE(AVG(had_dmg_quarter) OVER wall, 0.0) AS man_z_dmg_q_rate_all,
-            CASE WHEN COALESCE(SUM(n_events) OVER wall, 0) > 0
-                 THEN SUM(n_dmg_events) OVER wall * 1.0 / SUM(n_events) OVER wall
-                 ELSE 0.0 END AS man_z_dmg_event_rate_all,
-            CASE WHEN COALESCE(SUM(n_events) OVER wall, 0) > 0
-                 THEN SUM(n_eg_wind) OVER wall * 1.0 / SUM(n_events) OVER wall
-                 ELSE 0.0 END AS man_z_eg_wind_share_all,
-            CASE WHEN COALESCE(SUM(n_events) OVER wall, 0) > 0
-                 THEN SUM(n_em_le_reports) OVER wall * 1.0 / SUM(n_events) OVER wall
-                 ELSE 0.0 END AS man_z_em_le_share_all,
-            CASE WHEN COALESCE(SUM(cnt_lat) OVER wall, 0) > 0
-                 THEN SUM(sum_lat) OVER wall / SUM(cnt_lat) OVER wall
-                 ELSE NULL END AS man_z_avg_lat,
-            CASE WHEN COALESCE(SUM(cnt_lon) OVER wall, 0) > 0
-                 THEN SUM(sum_lon) OVER wall / SUM(cnt_lon) OVER wall
-                 ELSE NULL END AS man_z_avg_lon,
-            -- Same-season (same calendar quarter in prior years)
-            COALESCE(AVG(had_dmg_quarter) OVER wseason, 0.0) AS man_z_same_q_dmg_rate,
-            COALESCE(SUM(n_dmg_events) OVER wseason, 0) AS man_z_same_q_dmg_events,
-            COALESCE(SUM(n_events) OVER wseason, 0) AS man_z_same_q_events,
-            COALESCE(AVG(nbr_dmg_zones) OVER wseason, 0.0) AS man_nbr_same_q_avg_dmg_zones,
-            CASE WHEN COALESCE(SUM(nbr_events) OVER wseason, 0) > 0
-                 THEN SUM(nbr_dmg_events) OVER wseason * 1.0 / SUM(nbr_events) OVER wseason
-                 ELSE 0.0 END AS man_nbr_same_q_dmg_ratio,
-            -- Exact recency in days
-            DATE_DIFF('day', MAX(last_event_ts) OVER wall, q_ts) AS man_z_days_since_event,
-            DATE_DIFF('day', MAX(last_dmg_ts) OVER wall, q_ts) AS man_z_days_since_dmg
-        FROM zone_with_state
-        WINDOW
-            w1 AS (PARTITION BY zone_id ORDER BY q_ts ROWS BETWEEN 1 PRECEDING AND 1 PRECEDING),
-            w4 AS (PARTITION BY zone_id ORDER BY q_ts ROWS BETWEEN 4 PRECEDING AND 1 PRECEDING),
-            w12 AS (PARTITION BY zone_id ORDER BY q_ts ROWS BETWEEN 12 PRECEDING AND 1 PRECEDING),
-            wall AS (PARTITION BY zone_id ORDER BY q_ts ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING),
-            wseason AS (PARTITION BY zone_id, q_num ORDER BY q_ts ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING)
+    z_places AS (
+        SELECT zone_id, COUNT(*) AS n_places
+        FROM places
+        GROUP BY 1
     )
     SELECT
-        g.zone_id,
-        g.timestamp,
-        EXTRACT(year FROM g.timestamp)::INT AS man_year,
-        EXTRACT(quarter FROM g.timestamp)::INT AS man_quarter,
-        zw.* EXCLUDE (zone_id, q_ts)
-    FROM grid g
-    LEFT JOIN zone_win zw ON zw.zone_id = g.zone_id AND zw.q_ts = g.q_ts
+        a.zone_id,
+        a.timestamp,
+        EXTRACT(year FROM a.timestamp)::INT AS man_year,
+        EXTRACT(quarter FROM a.timestamp)::INT AS man_quarter,
+        COALESCE(SUM(ev.n_dmg_events * EXP(-DATE_DIFF('day', ev.q_ts, a.timestamp) / 365.0)), 0.0) AS man_z_ewma_dmg_ev_1y,
+        COALESCE(SUM(ev.n_events * EXP(-DATE_DIFF('day', ev.q_ts, a.timestamp) / 365.0)), 0.0) AS man_z_ewma_ev_1y,
+        COALESCE(SUM(CASE WHEN ev.q_num = EXTRACT(quarter FROM a.timestamp) THEN ev.had_dmg END), 0) * 1.0
+            / GREATEST(EXTRACT(year FROM a.timestamp)::INT - 2006, 1) AS man_z_same_q_dmg_rate,
+        COALESCE(zp.n_places, 0) AS man_z_n_places,
+        COALESCE(SUM(ev.n_eg), 0) * 1.0 / GREATEST(COALESCE(SUM(ev.n_events), 0), 1) AS man_z_eg_share,
+        COALESCE(sf.man_st_same_q_dmg_ratio, 0.0) AS man_st_same_q_dmg_ratio,
+        COALESCE(sf.man_st_ewma_dmg_ratio, 0.0) AS man_st_ewma_dmg_ratio
+    FROM task_anchors a
+    JOIN zones z
+        ON z.zone_id = a.zone_id
+    LEFT JOIN ev_zq ev
+        ON ev.zone_id = a.zone_id
+       AND ev.q_ts < a.timestamp
+    LEFT JOIN z_places zp
+        ON zp.zone_id = a.zone_id
+    LEFT JOIN st_feats sf
+        ON sf.state_id = z.state_id
+       AND sf.timestamp = a.timestamp
+    GROUP BY
+        a.zone_id,
+        a.timestamp,
+        zp.n_places,
+        sf.man_st_same_q_dmg_ratio,
+        sf.man_st_ewma_dmg_ratio
     """
     feats = con.sql(sql).df()
     con.close()
