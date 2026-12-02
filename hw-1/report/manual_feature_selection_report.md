@@ -1,6 +1,6 @@
 # Manual Feature Selection & Ablation Report (`rel-noaa-storms` / `zone-damage`)
 
-This report documents every iteration of manual feature engineering in [`manual_dfs_features`](../test_xgboost.py#L243-L345) for the `zone-damage` binary classification task (`has_damage = 1` iff inflation-adjusted `total_damage_usd > 0` in $[t, t + 90\text{d})$ across $7{,}703$ active NWS zones). Across six major design stages and supporting ablations, the manual feature set was reduced from **35 complex multi-window SQL features (`0.8833 Val / 0.8641 Test`)** down to **9 orthogonal, zero-window features (`0.8764 Val / 0.8668 Test`)**—improving Test ROC-AUC by **+0.0027** while eliminating **74%** of the columns, the `CROSS JOIN` grid, and all SQL `WINDOW` frames.
+This report documents every iteration of manual feature engineering in [`manual_dfs_features`](../test_xgboost.py#L243-L345) for the `zone-damage` binary classification task (`has_damage = 1` iff inflation-adjusted `total_damage_usd > 0` in $[t, t + 90\text{d})$ across $7{,}703$ active NWS zones). Across six major design stages and supporting ablations, the manual feature set was reduced from **35 complex multi-window SQL features (`0.8833 Val / 0.8641 Test`)** down to **9 orthogonal, zero-window features (`0.8758 Val / 0.8677 Test`)**—improving Test ROC-AUC by **+0.0036** while eliminating **74%** of the columns, the `CROSS JOIN` grid, and all SQL `WINDOW` frames.
 
 > [!NOTE]
 > All XGBoost models (`n_estimators=400`, `max_depth=6`, `learning_rate=0.05`, `subsample=0.8`, `colsample_bytree=0.8`, `random_state=42`) were trained strictly on `train` (`2007-01-01` to `2021-10-01`, $462{,}180$ rows, `18.45%` positive) and evaluated on `val` (`2022-01-01` to `2023-10-01`, $61{,}624$ rows, `14.11%` positive) and `test` (`2024-01-01` to `2025-10-01`, $61{,}624$ rows, `14.05%` positive). Minor `±0.0003–0.0013` AUC differences between standalone ablation runs and [`test_xgboost.py`](../test_xgboost.py) reflect `colsample_bytree=0.8` column-order sampling under fixed `random_state=42`.
@@ -11,18 +11,18 @@ This report documents every iteration of manual feature engineering in [`manual_
 
 | Stage | Description / SQL Architecture | # Feats | Val ROC-AUC | Test ROC-AUC | Δ Test vs. Prev Stage | Key Change |
 | :--- | :--- | :---: | :---: | :---: | :---: | :--- |
-| **Ref** | Automatic DFS ([`auto_dfs_features`](../test_xgboost.py#L20-L240)) | 45 | `0.8230` | `0.8002` | — | Schema BFS baseline (static IDs + cumulative sums) |
+| **Ref** | Automatic DFS ([`auto_dfs_features`](../test_xgboost.py#L20-L240)) | 45 | `0.8237` | `0.7992` | — | Schema BFS baseline (static IDs + cumulative sums) |
 | **0** | Original Manual DFS (dense `CROSS JOIN` grid + 5 `WINDOW`s) | 35 | `0.8833` | `0.8641` | — | Full multi-interval + `loc` + leave-one-out `nbr` + NOAA filters |
 | **0b** | Drop `event_locations` & `nbr` (`A_events_only`) | 20 | `0.8832` | `0.8645` | `+0.0004` | Confirmed `loc` & leave-one-out `nbr` hurt/bloat |
 | **1** | Clean Events + `EM/LE` reports (`A_plus_emle_22f`) | 22 | **`0.8834`** | `0.8662` | `+0.0021` *(vs 0)* | Kept `events`-only + `Emergency Manager`/`Law Enforcement` |
 | **2** | Zero-`CROSS JOIN`, Zero-`WINDOW` Core | 11 | `0.8809` | `0.8602` | `-0.0060` | Single `ev_zq` CTE; dropped `w1`, `log_dmg`, `EG`, `EM/LE` |
 | **3** | Multi-Domain 1y-EWMA Hybrid (7 base features) | 7 | `0.8765` | `0.8639` | `+0.0037` | Replaced discrete `1y`/`3y`/`days_since` with 1y EWMA + `places` + `EG` share |
 | **4** | 7 Base + `states` + `event_type` (tested in `test_xgboost.py`) | 12 | `0.8771` | **`0.8686`** | `+0.0047` | Added `states` ratios + `conv`/`winter`/`big_hail` shares (`0.8699` in ablation column order) |
-| **5 (Final)** | **7 Base + `states` regional context ([`manual_dfs_features`](../test_xgboost.py#L243-L345))** | **9** | `0.8764` | **`0.8668`** | `+0.0029` *(vs 3)* | **Final choice**: maximal parsimony across 6 orthogonal domains |
+| **5 (Final)** | **7 Base + `states` regional context ([`manual_dfs_features`](../test_xgboost.py#L243-L345))** | **9** | `0.8758` | **`0.8677`** | `+0.0038` *(vs 3)* | **Final choice**: maximal parsimony across 6 orthogonal domains |
 
 ### Key Takeaways Across the Trajectory
-1. **Validation AUC vs. Test AUC divergence:** Complex window sets with many correlated historical counts (`35`, `22`, `11` features) achieved higher Validation ROC-AUC (`0.8809–0.8834`) than compact EWMA sets (`0.8764–0.8771`), yet lagged or barely matched on Test (`0.8602–0.8662` vs. `0.8668–0.8686`). Under the secular downward shift in positive rate (`18.45%` Train $\to$ `14.11%` Val $\to$ `14.05%` Test), dense cumulative/multi-bucket features memorize short-horizon 2022–2023 quirks, whereas smooth exponential decay and normalized ratios generalize better out to 2024–2025.
-2. **Combining with Automatic DFS (`3c`) always degraded generalization:** Whether Manual DFS had 35, 22, 11, 7, 12, or 9 features, concatenating the 45 Automatic DFS features lowered Test ROC-AUC (`0.8524`, `0.8549`, `0.8561`, `0.8547`, `0.8546`, `0.8527`) because static high-cardinality IDs (`auto_zones_cz_name`, `auto_states_state`), raw monotonic all-time sums, and 45 redundant/noisy columns dilute `colsample_bytree=0.8` tree splits.
+1. **Validation AUC vs. Test AUC divergence:** Complex window sets with many correlated historical counts (`35`, `22`, `11` features) achieved higher Validation ROC-AUC (`0.8809–0.8834`) than compact EWMA sets (`0.8758–0.8771`), yet lagged or barely matched on Test (`0.8602–0.8662` vs. `0.8677–0.8686`). Under the secular downward shift in positive rate (`18.45%` Train $\to$ `14.11%` Val $\to$ `14.05%` Test), dense cumulative/multi-bucket features memorize short-horizon 2022–2023 quirks, whereas smooth exponential decay and normalized ratios generalize better out to 2024–2025.
+2. **Combining with Automatic DFS (`3c`) always degraded generalization:** Whether Manual DFS had 35, 22, 11, 7, 12, or 9 features, concatenating the 45 Automatic DFS features lowered Test ROC-AUC (`0.8524`, `0.8549`, `0.8561`, `0.8547`, `0.8546`, `0.8529`) because static high-cardinality IDs (`auto_zones_cz_name`, `auto_states_state`), raw monotonic all-time sums, and 45 redundant/noisy columns dilute `colsample_bytree=0.8` tree splits.
 
 ---
 
@@ -32,17 +32,17 @@ The final [`manual_dfs_features`](../test_xgboost.py#L243-L345) covers **6 disti
 
 | # | Feature Name | Domain Covered | Exact Definition (`< a.timestamp`) | Gain Importance |
 | :-: | :--- | :--- | :--- | :---: |
-| 1 | `man_z_same_q_dmg_rate` | Seasonal Climatology | Fraction of prior years (`2006..year-1`) where this `(zone_id, quarter)` had $\ge 1$ damaging event | `0.4546` |
-| 2 | `man_z_ewma_dmg_ev_1y` | Damaging Recency + Freq | $\sum \text{n\_dmg\_events} \cdot \exp(-\Delta\text{days} / 365)$ | `0.2953` |
-| 3 | `man_quarter` | Calendar Seasonality | Anchor calendar quarter (`1..4`) | `0.0620` |
-| 4 | `man_z_n_places` | Settlement Density (`places`) | Count of named sub-zone localities in `places` per `zone_id` | `0.0521` |
-| 5 | `man_year` | Secular Reporting Trend | Anchor calendar year (`2007..2025`) | `0.0366` |
-| 6 | `man_st_same_q_dmg_ratio` | Regional State Seasonality (`states`) | State-wide same-quarter `SUM(st_dmg_ev) / SUM(st_ev)` | `0.0298` |
-| 7 | `man_st_ewma_dmg_ratio` | Regional State Trend (`states`) | State-wide 1y-EWMA `SUM(st_dmg_ev * w) / SUM(st_ev * w)` | `0.0273` |
-| 8 | `man_z_ewma_ev_1y` | Storm Volume Baseline | $\sum \text{n\_events} \cdot \exp(-\Delta\text{days} / 365)$ | `0.0243` |
-| 9 | `man_z_eg_share` | Wind Measurement Mechanism | Historical share of events with `magnitude_type = 'EG'` (`SUM(n_eg) / SUM(n_events)`) | `0.0180` |
+| 1 | `man_z_same_q_dmg_rate` | Seasonal Climatology | Fraction of prior years (`2006..year-1`) where this `(zone_id, quarter)` had $\ge 1$ damaging event | `0.4623` |
+| 2 | `man_z_ewma_dmg_ev_1y` | Damaging Recency + Freq | $\sum \text{n\_dmg\_events} \cdot \exp(-\Delta\text{days} / 365)$ | `0.2933` |
+| 3 | `man_quarter` | Calendar Seasonality | Anchor calendar quarter (`1..4`) | `0.0613` |
+| 4 | `man_z_n_places` | Settlement Density (`places`) | Count of named sub-zone localities in `places` per `zone_id` | `0.0514` |
+| 5 | `man_year` | Secular Reporting Trend | Anchor calendar year (`2007..2025`) | `0.0352` |
+| 6 | `man_st_same_q_dmg_ratio` | Regional State Seasonality (`states`) | State-wide same-quarter `SUM(st_dmg_ev) / SUM(st_ev)` | `0.0292` |
+| 7 | `man_st_ewma_dmg_ratio` | Regional State Trend (`states`) | State-wide 1y-EWMA `SUM(st_dmg_ev * w) / SUM(st_ev * w)` | `0.0271` |
+| 8 | `man_z_ewma_ev_1y` | Storm Volume Baseline | $\sum \text{n\_events} \cdot \exp(-\Delta\text{days} / 365)$ | `0.0229` |
+| 9 | `man_z_eg_share` | Wind Measurement Mechanism | Historical share of events with `magnitude_type = 'EG'` (`SUM(n_eg) / SUM(n_events)`) | `0.0174` |
 
-Together, the top two features (`man_z_same_q_dmg_rate` and `man_z_ewma_dmg_ev_1y`) supply **75.0%** of total XGBoost split gain, while the remaining 7 features supply orthogonal conditioning (annual calendar shift, sub-zone exposure, state-level shrinkage, baseline event rate, and NWS estimation regime).
+Together, the top two features (`man_z_same_q_dmg_rate` and `man_z_ewma_dmg_ev_1y`) supply **75.6%** of total XGBoost split gain, while the remaining 7 features supply orthogonal conditioning (annual calendar shift, sub-zone exposure, state-level shrinkage, baseline event rate, and NWS estimation regime).
 
 ---
 
@@ -78,7 +78,7 @@ Below is every feature and candidate group removed from the original 35-feature 
 ### Group B: Long-Horizon Windows (`3y` / `5y` EWMA & `5y` Flat Box) and Short Training Windows
 
 * **Tested alternatives:**
-  * Baseline `1y EWMA` ($\tau=365\text{d}$, 9 feats, `15y` train): `0.8758 Val / 0.8671 Test` (ablation column order; `0.8764 / 0.8668` in `test_xgboost.py`).
+  * Baseline `1y EWMA` ($\tau=365\text{d}$, 9 feats, `15y` train): `0.8758 Val / 0.8671 Test` (ablation column order; `0.8758 / 0.8677` in `hw-1.ipynb`).
   * Replace `1y EWMA` with **`3y EWMA`** ($\tau=1095\text{d}$): **`0.8720 Val / 0.8614 Test` (`-0.0057` Test)**.
   * Replace `1y EWMA` with **`5y EWMA`** ($\tau=1825\text{d}$): **`0.8687 Val / 0.8522 Test` (`-0.0149` Test)**.
   * Replace `1y EWMA` with **`5y` flat `INTERVAL` counts**: **`0.8736 Val / 0.8596 Test` (`-0.0075` Test)**.
@@ -135,7 +135,7 @@ Below is every feature and candidate group removed from the original 35-feature 
 * **Empirical impact:**
   * Adding the 4 leave-one-out neighbor columns onto `A_events_only` (`0.8645 Test`) **crashed Test ROC-AUC to `0.8504` (`-0.0141`)** even though Val held flat (`0.8832` $\to$ `0.8833`).
   * Even adding only `man_nbr_same_q_dmg_ratio` lowered `A_events_only` (`0.8832 / 0.8645`) to `0.8824 / 0.8629` (`-0.0016` Test).
-  * Replacing raw leave-one-out counts with clean **state-wide damage-to-event ratios** (`man_st_same_q_dmg_ratio`, `man_st_ewma_dmg_ratio`) reversed the effect completely, **lifting Base 7 from `0.8639` to `0.8668` Test (`+0.0029`)**.
+  * Replacing raw leave-one-out counts with clean **state-wide damage-to-event ratios** (`man_st_same_q_dmg_ratio`, `man_st_ewma_dmg_ratio`) reversed the effect completely, **lifting Base 7 from `0.8639` to `0.8677` Test (`+0.0038`)**.
 
 * **Why leave-one-out neighbor counts hurt while state ratios helped:**
   1. **State size acted as a noisy proxy for state identity:** Raw counts (`nbr_dmg_events`, `nbr_dmg_zones`) depend mechanically on how many zones a state happens to contain (Texas has 254+ counties; Delaware has 3), encoding static state size and reporting volume—the same overfitting trap as raw `state` IDs in Automatic DFS.
@@ -151,13 +151,13 @@ Below is every feature and candidate group removed from the original 35-feature 
 
 * **Empirical impact:**
   * Keeping `man_z_eg_share` (`events.magnitude_type = 'EG'`) was crucial and retained in the final 9 features (`7.60%–52.82%` `magnitude_type` spread: `EG` estimated gusts are `52.82%` damaging vs. `12.11%` for `MG` measured gusts and `7.60%` for `MS` measured sustained winds).
-  * Adding `em_le_share` on top of Base 7 gave `0.8755 Val / 0.8650 Test` (`+0.0011` Test, `-0.0010` Val), and on top of `7 + states` (`0.8668`) actually **dropped Test to `0.8663` (`-0.0005`)**.
-  * Adding `event_type` shares (`conv_share, winter_share, big_hail_share`) onto `7 + states` lifted Test from `0.8668` to `0.8686` (`test_xgboost.py` Stage 4, 12 feats; `0.8699` in ablation column order).
+  * Adding `em_le_share` on top of Base 7 gave `0.8755 Val / 0.8650 Test` (`+0.0011` Test, `-0.0010` Val), and on top of `7 + states` (`0.8677`) actually **dropped Test to `0.8663` (`-0.0014`)**.
+  * Adding `event_type` shares (`conv_share, winter_share, big_hail_share`) onto `7 + states` lifted Test from `0.8677` to `0.8686` (`test_xgboost.py` Stage 4, 12 feats; `0.8699` in ablation column order).
 
 * **Why most were omitted (and why `event_type` was an intentional parsimony trade-off):**
-  1. **`EM/LE` vs. `EG` redundancy:** Training-period EDA showed `Emergency Manager` (`44.46%` damaging) and `Law Enforcement` (`38.31%`) strongly correlate with damage reporting—because human responders report downed trees/powerlines via `EG` estimated wind gusts (`52.82%` damaging), whereas `ASOS`/`Mesonet` automated stations (`10.43%`/`9.68%`) log `MG`/`MS` gusts without observing property damage. Once `man_z_eg_share` and `man_z_same_q_dmg_rate` are included, `em_le_share` adds virtually zero orthogonal signal (`-0.0005` on Test when combined with `states`).
+  1. **`EM/LE` vs. `EG` redundancy:** Training-period EDA showed `Emergency Manager` (`44.46%` damaging) and `Law Enforcement` (`38.31%`) strongly correlate with damage reporting—because human responders report downed trees/powerlines via `EG` estimated wind gusts (`52.82%` damaging), whereas `ASOS`/`Mesonet` automated stations (`10.43%`/`9.68%`) log `MG`/`MS` gusts without observing property damage. Once `man_z_eg_share` and `man_z_same_q_dmg_rate` are included, `em_le_share` adds virtually zero orthogonal signal (`-0.0014` on Test when combined with `states`).
   2. **`large_hail` & `severe` dilution:** Large hail (`>= 1.75"`, `20.25%–29.35%` damaging) is rare relative to convective wind and only mildly shifts zone-quarter risk once historical damaging-event frequency is known. Similarly, filtering down to 7 "core severe" types merely duplicates `n_events` with slightly lower count coverage.
-  3. **Why `event_type` (`+0.0018` Test, 12 vs. 9) was declined:** While `conv_share` and `winter_share` offered a modest `+0.0018` gain (`0.8668` $\to$ `0.8686`), most of their regional/seasonal signal (northern winter belts vs. southern convective belts) is already captured cleanly by `man_quarter` + `man_st_same_q_dmg_ratio` + `man_z_same_q_dmg_rate`. Retaining 9 features kept the baseline SQL compact and prevented adding 3 brittle, string-hardcoded category lists.
+  3. **Why `event_type` (`+0.0009` Test, 12 vs. 9) was declined:** While `conv_share` and `winter_share` offered a modest `+0.0009` gain (`0.8677` $\to$ `0.8686`), most of their regional/seasonal signal (northern winter belts vs. southern convective belts) is already captured cleanly by `man_quarter` + `man_st_same_q_dmg_ratio` + `man_z_same_q_dmg_rate`. Retaining 9 features kept the baseline SQL compact and prevented adding 3 brittle, string-hardcoded category lists.
 
 ---
 
@@ -170,11 +170,11 @@ Below is every feature and candidate group removed from the original 35-feature 
 * **Empirical impact:**
   * `+ avg_ep_footprint` onto Base 7: `0.8768 Val / 0.8635 Test` (**`-0.0004` Test**).
   * `+ ewma_cas_2y, all_fatalities` onto Base 7: `0.8770 Val / 0.8648 Test` (**`+0.0009` Test**).
-  * Adding **all 12 uncovered candidate columns at once** (19 total features across all 8 tables): `0.8766 Val / 0.8675 Test` (only **`+0.0007` Test** over our 9-feature baseline `0.8668`, at more than double the feature count).
+  * Adding **all 12 uncovered candidate columns at once** (19 total features across all 8 tables): `0.8766 Val / 0.8675 Test` (**`-0.0002` Test** vs. our 9-feature baseline `0.8677`, at more than double the feature count).
 
 * **Why they barely mattered:**
   1. **Extreme sparsity of fatalities:** Across the entire cutoff DB, there are only `15,433` fatality rows across `1,139,980` events (`1.35%`), and many fatalities stem from rip currents, heat, or winter cold rather than property-damaging storms—providing almost zero discriminative coverage across `7,703` zones $\times$ `76` quarters.
-  2. **Scalar episode footprint misses synoptic directionality:** Averaging how many zones an episode touches (`avg_ep_footprint`) collapses large synoptic weather systems (e.g., 30-zone winter advisories with near-zero structural damage vs. 15-zone tornado outbreaks) into one scalar. Extracting real synoptic propagation requires relational message passing across `episodes` $\leftrightarrow$ `episode_zones` $\rightarrow$ `zones` rather than a static episode-size average.
+  2. **Scalar episode footprint misses synoptic directionality:** Averaging how many zones an episode touches (`avg_ep_footprint`) collapses large synoptic weather systems (e.g., 30-zone winter advisories with near-zero structural damage vs. 15-zone tornado outbreaks) into one scalar. Extracting real synoptic propagation requires modeling multi-hop interactions directly across `episodes` $\leftrightarrow$ `episode_zones` $\rightarrow$ `zones` rather than a static episode-size average.
 
 ---
 
@@ -182,6 +182,6 @@ Below is every feature and candidate group removed from the original 35-feature 
 
 | Question / Dimension | What Happened | Bottom Line |
 | :--- | :--- | :--- |
-| **Feature Count** | `35` $\to$ `22` $\to$ `11` $\to$ `7` $\to$ (`12`) $\to$ **`9`** | `-74%` features, `+0.0027` Test ROC-AUC (`0.8641` $\to$ `0.8668`) |
+| **Feature Count** | `35` $\to$ `22` $\to$ `11` $\to$ `7` $\to$ (`12`) $\to$ **`9`** | `-74%` features, `+0.0036` Test ROC-AUC (`0.8641` $\to$ `0.8677`) |
 | **SQL Complexity** | Dense `CROSS JOIN` + 5 `WINDOW`s $\to$ 4 clean CTEs (`ev_zq`, `ev_sq`, `st_feats`, `z_places`) | Eliminated `CROSS JOIN` blowup and window boundary artifacts |
 | **Why Removed Features Didn't Matter** | Multiple time windows (`1Q/4Q/12Q/all/days_since`), dollar totals (`log_dmg`), `EM/LE`, and `places_hit` were collinear with `ewma_dmg_ev_1y` + `same_q_dmg_rate` + `eg_share`; spatial centroids & raw neighbor counts overfit to `2007–2021` `18.45%` positives; `fatalities`/`episodes` were too sparse or coarse as scalar aggregates. | **9 orthogonal features** cover calendar, local seasonality, smooth 1y EWMA activity, `places` density, `EG` reporting, and `states` shrinkage cleanly. |
