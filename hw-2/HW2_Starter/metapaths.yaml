@@ -1,0 +1,11 @@
+# Replace this example with 2–5 meta-paths for your HW1 prediction task.
+# Choose non-uniform, nonnegative weights that sum to 1. Use this file in both parts.
+# Part 1 writes the selected p and q separately to p_q.yaml.
+entity_table: customer
+metapaths:
+  - name: purchase_activity
+    weight: 0.6
+    path: [customer, sale.customer_id, sale]
+  - name: bought_articles
+    weight: 0.4
+    path: [customer, sale.customer_id, sale, sale.article_id, article]
