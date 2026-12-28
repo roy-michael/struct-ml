@@ -100,8 +100,12 @@ def build_message_edges(graph: WalkGraph, metapaths: MetapathConfig | None = Non
     table = metapaths.entity_table
     offset = graph.snapshot.offsets[table]
     start_nodes = torch.arange(offset, offset + len(graph.snapshot.node_ids[table]))
+    # Limit temporary joins. Disjoint, sorted starts preserve order and deduplication.
     return {
-        metapath.name: _metapath_edges(graph, start_nodes, metapath.edge_types)
+        metapath.name: torch.cat([
+            _metapath_edges(graph, starts, metapath.edge_types)
+            for starts in start_nodes.split(32)
+        ], dim=1)
         for metapath in metapaths.metapaths
     }
 

@@ -2,10 +2,47 @@
 
 import torch
 from torch import nn
+from torch.utils.checkpoint import checkpoint
 from torch_geometric.nn import HANConv
 
 from part1.support.metapaths import MetapathConfig
 from part1.support.walk_graph import WalkGraph
+
+
+class _ChunkedHANConv(HANConv):
+    """Split only neighbor aggregation. PyG still computes semantic attention globally."""
+
+    def propagate(self, edge_index, x, alpha):
+        """Process complete receiver neighborhoods one group at a time."""
+        propagate = super().propagate
+        limit = 500_000
+        if edge_index.size(1) <= limit:
+            return propagate(edge_index, x=x, alpha=alpha)
+
+        # Edges are sorted by receiver. Move each cut to the start of its
+        # neighborhood so PyG's softmax still sees every incoming message.
+        receivers = edge_index[1]
+        cuts = receivers[limit::limit].unique_consecutive()
+        stops = torch.searchsorted(receivers, cuts)
+
+        def aggregate_chunk(edges, first, last):
+            local = torch.stack((edges[0], edges[1] - first))
+            return propagate(local, x=(x[0], x[1][first:last]),
+                             alpha=(alpha[0], alpha[1][first:last]))
+
+        parts = []
+        start = first = 0
+        for stop, last in zip(stops.tolist() + [receivers.numel()], cuts.tolist() + [x[1].size(0)]):
+            if stop == start:
+                continue
+            edges = edge_index[:, start:stop]
+            # Recompute messages in backward instead of saving them for every edge.
+            if torch.is_grad_enabled():
+                parts.append(checkpoint(aggregate_chunk, edges, first, last, use_reentrant=False))
+            else:
+                parts.append(aggregate_chunk(edges, first, last))
+            start, first = stop, last
+        return torch.cat(parts)
 
 
 class MetapathHAN(nn.Module):
@@ -41,7 +78,7 @@ class MetapathHAN(nn.Module):
         }
 
         metadata = (list(self.node_rows), list(self.edge_types.values()))
-        self.conv = HANConv(in_channels, out_channels, metadata)
+        self.conv = _ChunkedHANConv(in_channels, out_channels, metadata)
         self.self_transform = nn.Linear(in_channels, out_channels, bias=False)
 
     def forward(
