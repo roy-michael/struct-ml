@@ -213,6 +213,7 @@ venv/
 ENV/
 env.bak/
 venv.bak/
+.venv_3.12/
 
 # Spyder project settings
 .spyderproject
