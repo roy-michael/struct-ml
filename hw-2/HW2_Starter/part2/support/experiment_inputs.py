@@ -136,7 +136,7 @@ class ExperimentInputs:
 
 
 def _embedding_matrix(graph: WalkGraph, saved: dict, split: str) -> torch.Tensor:
-    """Check the alignment of saved vectors with the current graph.
+    """Check the saved vectors and rescale each table for the current graph.
 
     Args:
         graph: Unmodified cutoff graph.
@@ -162,7 +162,17 @@ def _embedding_matrix(graph: WalkGraph, saved: dict, split: str) -> torch.Tensor
             matrix.shape[0] != graph.num_nodes or matrix.shape[1] == 0 or
             not matrix.is_floating_point() or not torch.isfinite(matrix).all()):
         raise ValueError(f"{split}: expected one finite embedding vector per graph node")
-    return matrix.detach()
+    # Use one RMS per table and phase, before any neighbor averaging.
+    # Leave the saved Part 1 vectors untouched and avoid a full-size squared tensor.
+    matrix = matrix.detach()
+    scaled = torch.empty_like(matrix)
+    for table, start in snapshot.offsets.items():
+        stop = start + len(snapshot.node_ids[table])
+        block = matrix[start:stop]
+        if block.numel():
+            rms = torch.linalg.vector_norm(block, dtype=torch.float64) / block.numel() ** 0.5
+            torch.div(block, rms if rms > 0 else 1.0, out=scaled[start:stop])
+    return scaled
 
 
 def _add_row_targets(graph: WalkGraph, embeddings: torch.Tensor, entity: str, rows: TaskRows

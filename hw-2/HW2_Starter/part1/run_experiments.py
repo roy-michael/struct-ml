@@ -119,6 +119,9 @@ def _fit(model_class: type[torch.nn.Module], graph: WalkGraph, config: MetapathC
     np.random.seed(seed % (2**32))
     torch.manual_seed(seed)
     model = model_class(graph, config, embedding_dim=width, walks_per_node=walks_per_node)
+    # Keep the seeded initialization small relative to the training updates.
+    with torch.no_grad():
+        model.embedding.weight.mul_(0.01)
     embeddings, _ = train_embedding(model, epochs=epochs, on_epoch=on_epoch)
     if embeddings.shape != (graph.num_nodes, width) or not torch.isfinite(embeddings).all():
         raise ValueError("Expected one finite vector per graph node")
