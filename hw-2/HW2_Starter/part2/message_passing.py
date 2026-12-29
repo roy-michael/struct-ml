@@ -24,7 +24,13 @@ class MessagePassingLayer(nn.Module):
             group_names: Ordered group names, either "fk" alone or one per
                 meta-path. Keep this order throughout the layer.
         """
-        raise NotImplementedError("Complete MessagePassingLayer.__init__")
+
+        super().__init__()
+
+        self.group_names = group_names
+        self.layer = nn.Linear(in_channels, out_channels, bias=False)
+
+        # raise NotImplementedError("Complete MessagePassingLayer.__init__")
 
     def forward(self, x: Tensor, edge_groups: dict[str, Tensor]) -> Tensor:
         """Aggregate messages for each receiver and add its own update.
@@ -40,7 +46,10 @@ class MessagePassingLayer(nn.Module):
             sum these means and add the receiver's transformed vector.
             A group with no messages for that receiver contributes zero.
         """
-        raise NotImplementedError("Complete MessagePassingLayer.forward")
+
+        out = self.layer(x)
+        return out
+        # raise NotImplementedError("Complete MessagePassingLayer.forward")
 
 
 class PredictionHead(nn.Module):
@@ -55,7 +64,15 @@ class PredictionHead(nn.Module):
             out_channels: One for regression or binary classification,
                 otherwise the number of classes.
         """
-        raise NotImplementedError("Complete PredictionHead.__init__")
+
+        super().__init__()
+
+        self.layers = nn.Sequential(
+            nn.Linear(in_channels, hidden_channels),
+            nn.ReLU(),
+            nn.Linear(hidden_channels, out_channels)
+        )
+        # raise NotImplementedError("Complete PredictionHead.__init__")
 
     def forward(self, x: Tensor, target_ids: Tensor) -> Tensor:
         """Select the target rows and apply the MLP.
@@ -68,7 +85,11 @@ class PredictionHead(nn.Module):
             Float tensor [B, out_channels] of raw scores in target_ids
             order, including repeated IDs. Do not apply a final activation.
         """
-        raise NotImplementedError("Complete PredictionHead.forward")
+        x_targets = x[target_ids]
+        out = self.layers(x_targets)
+
+        return out
+        # raise NotImplementedError("Complete PredictionHead.forward")
 
 
 class TuplePredictor(nn.Module):
@@ -81,7 +102,14 @@ class TuplePredictor(nn.Module):
             layers: Message-passing layers in execution order. Empty for the MLP.
             head: Predictor that reads the final node representations.
         """
-        raise NotImplementedError("Complete TuplePredictor.__init__")
+
+        super().__init__()
+
+        self.layers = nn.Sequential(*layers)
+        self.head = head
+        self.relu = nn.ReLU
+
+        # raise NotImplementedError("Complete TuplePredictor.__init__")
 
     def forward(self, x: Tensor, edge_groups: dict[str, Tensor], target_ids: Tensor) -> Tensor:
         """Apply ReLU after each message-passing layer, then run the head.
@@ -95,7 +123,14 @@ class TuplePredictor(nn.Module):
         Returns:
             Float tensor [B, out_channels] of raw predictions in task row order.
         """
-        raise NotImplementedError("Complete TuplePredictor.forward")
+
+        for layer in self.layers:
+            x = layer(x, edge_groups)
+            self.relu()
+
+        out = self.head(x, target_ids)
+        return out
+        # raise NotImplementedError("Complete TuplePredictor.forward")
 
 
 def build_model(run: str, in_channels: int, hidden_channels: int, out_channels: int,
@@ -116,4 +151,22 @@ def build_model(run: str, in_channels: int, hidden_channels: int, out_channels: 
     Returns:
         A new TuplePredictor whose head takes the final node width as input.
     """
-    raise NotImplementedError("Complete build_model")
+
+    #  run: "mlp" uses the head alone.
+    layers = []
+    head = PredictionHead(in_channels, hidden_channels, out_channels)
+
+    #  "fk_mpnn" uses two independently parameterized layers with one group named "fk".
+    if "metapath_rgcn" == run:
+        layers = [
+            MessagePassingLayer(in_channels, hidden_channels, ["fk"]),
+            MessagePassingLayer(in_channels, hidden_channels, ["fk"])
+        ]
+
+    #  "metapath_rgcn" uses one layer with one group per meta-path.
+    if "metapath_rgcn" == run:
+        layers = [MessagePassingLayer(in_channels, hidden_channels, [name])
+                  for name in metapath_names.keys()]
+
+    return TuplePredictor(layers, head)
+    # raise NotImplementedError("Complete build_model")
