@@ -1,20 +1,24 @@
-# Replace this example with 2–5 meta-paths for your HW1 prediction task.
-# Choose non-uniform, nonnegative weights that sum to 1. Use this file in both parts.
+# Meta-paths for the rel-noaa-storms `zone-damage` prediction task.
+# Non-uniform, nonnegative weights summing to 1. Used in both Part 1 and Part 2.
 # Part 1 writes the selected p and q separately to p_q.yaml.
 entity_table: zones
 metapaths:
-  - name: zone_events
-    weight: 0.40
-    path: [zones, episode_zones.zone_id, episode_zones, events.episode_zone_id, events]
-
   - name: co_storm_zones
     weight: 0.30
     path: [zones, episode_zones.zone_id, episode_zones, episode_zones.episode_id, episodes, episode_zones.episode_id, episode_zones, episode_zones.zone_id, zones]
 
-  - name: zone_state
-    weight: 0.20
-    path: [zones, zones.state_id, states]
+  - name: zone_fatalities
+    weight: 0.25
+    path: [zones, episode_zones.zone_id, episode_zones, events.episode_zone_id, events, fatalities.event_id, fatalities]
 
-  - name: zone_places
+  - name: same_state_zones
+    weight: 0.20
+    path: [zones, zones.state_id, states, zones.state_id, zones]
+
+  - name: place_events
+    weight: 0.15
+    path: [zones, places.zone_id, places, event_locations.place_id, event_locations, event_locations.event_id, events]
+
+  - name: zone_episodes
     weight: 0.10
-    path: [zones, places.zone_id, places]
+    path: [zones, episode_zones.zone_id, episode_zones, episode_zones.episode_id, episodes]
