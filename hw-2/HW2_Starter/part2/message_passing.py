@@ -74,7 +74,7 @@ class MessagePassingLayer(nn.Module):
         return self.update(x, agg_total)
 
     @staticmethod
-    def message(senders, x):
+    def message(x: Tensor, senders: Tensor):
         """Build one message per edge from its sender."""
         return x[senders]  # [E, in_channels]
 
